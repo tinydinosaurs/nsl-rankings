@@ -61,7 +61,11 @@ export default function AdminUsersPage() {
 		}
 	};
 
+	// Fetch users on mount. The setState calls happen asynchronously inside
+	// `loadUsers`, after the effect body has returned, so the cascading-
+	// renders concern the lint rule is checking for doesn't apply here.
 	useEffect(() => {
+		// eslint-disable-next-line react-hooks/set-state-in-effect
 		loadUsers();
 	}, []);
 

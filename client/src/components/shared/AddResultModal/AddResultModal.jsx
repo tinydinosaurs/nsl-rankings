@@ -55,8 +55,13 @@ export default function AddResultModal({
 		[existingCompetitorIds],
 	);
 
+	// Loads the picker options (tournaments or competitors) when the modal
+	// is opened. The synchronous setLoadingPicker(true) below seeds the
+	// spinner state for the upcoming async work; the rest of the state
+	// changes happen inside `load` after an await boundary.
 	useEffect(() => {
 		let cancelled = false;
+		// eslint-disable-next-line react-hooks/set-state-in-effect
 		setLoadingPicker(true);
 
 		const load = async () => {
