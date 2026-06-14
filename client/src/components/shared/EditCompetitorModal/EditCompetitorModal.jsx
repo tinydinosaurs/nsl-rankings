@@ -27,8 +27,12 @@ export default function EditCompetitorModal({
 
 	// Keep local form state in sync whenever the modal (re)opens with a
 	// competitor. Resetting on isOpen avoids leaking edits between sessions.
+	// Syncing form state from props is one of the legitimate effect use
+	// cases the new lint rule over-flags; the alternative refactor (key the
+	// modal on competitor.id) is a larger change we're deferring.
 	useEffect(() => {
 		if (!isOpen || !competitor) return;
+		/* eslint-disable react-hooks/set-state-in-effect */
 		setName(competitor.name ?? '');
 		const isPlaceholder =
 			!competitor.email ||
@@ -36,6 +40,7 @@ export default function EditCompetitorModal({
 		setEmail(isPlaceholder ? '' : competitor.email);
 		setIsMember(Boolean(competitor.is_member));
 		setError('');
+		/* eslint-enable react-hooks/set-state-in-effect */
 	}, [isOpen, competitor]);
 
 	if (!competitor) return null;

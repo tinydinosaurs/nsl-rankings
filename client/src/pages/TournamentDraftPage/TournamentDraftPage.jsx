@@ -52,39 +52,37 @@ export default function TournamentDraftPage({
 	// On mount, choose the initial metadata source. In create mode, check
 	// sessionStorage for an existing draft and defer rendering the form if a
 	// non-empty one exists. In update mode, hydrate from props.
-	const initialDraftRef = useRef(null);
-	if (initialDraftRef.current === null) {
+	//
+	// Computed once via a lazy useState initializer so we read sessionStorage
+	// exactly once (not on every render) and so the react-hooks lint rules
+	// don't flag a "ref read during render" pattern.
+	const [initialDraft] = useState(() => {
 		if (isUpdate) {
-			initialDraftRef.current = {
+			return {
 				metadata: initialMetadata ?? defaultMetadata(),
 				hasResumePrompt: false,
 				wasRehydrated: false,
 				rehydratedHadFile: false,
 			};
-		} else {
-			const existing = loadDraft();
-			initialDraftRef.current = {
-				metadata: existing?.metadata ?? defaultMetadata(),
-				hasResumePrompt:
-					existing !== null && !isEmptyMetadata(existing.metadata),
-				wasRehydrated: existing !== null,
-				rehydratedHadFile: existing?.hadFile === true,
-			};
 		}
-	}
+		const existing = loadDraft();
+		return {
+			metadata: existing?.metadata ?? defaultMetadata(),
+			hasResumePrompt:
+				existing !== null && !isEmptyMetadata(existing.metadata),
+			wasRehydrated: existing !== null,
+			rehydratedHadFile: existing?.hadFile === true,
+		};
+	});
 
-	const [metadata, setMetadata] = useState(initialDraftRef.current.metadata);
-	const [resumePrompt, setResumePrompt] = useState(
-		initialDraftRef.current.hasResumePrompt,
-	);
-	const [wasRehydrated, setWasRehydrated] = useState(
-		initialDraftRef.current.wasRehydrated,
-	);
+	const [metadata, setMetadata] = useState(initialDraft.metadata);
+	const [resumePrompt, setResumePrompt] = useState(initialDraft.hasResumePrompt);
+	const [wasRehydrated, setWasRehydrated] = useState(initialDraft.wasRehydrated);
 	// Tracks whether the prior session had a file attached at the time it was
 	// last persisted. Used to decide whether the "re-attach your file" banner
 	// is relevant on this load.
 	const [rehydratedHadFile, setRehydratedHadFile] = useState(
-		initialDraftRef.current.rehydratedHadFile,
+		initialDraft.rehydratedHadFile,
 	);
 
 	const [file, setFile] = useState(null);
@@ -105,52 +103,6 @@ export default function TournamentDraftPage({
 
 	const fileRef = useRef(null);
 	const eventsFieldsetRef = useRef(null);
-
-	// Debounced sessionStorage write on metadata change. Create mode only —
-	// in update mode the DB is the source of truth and there is no draft to
-	// persist (and persisting one would risk a stale-vs-DB collision).
-	useEffect(() => {
-		if (isUpdate) return;
-		if (resumePrompt) return;
-		const id = setTimeout(
-			() => saveDraft(metadata, { hadFile: file !== null }),
-			DRAFT_SAVE_DEBOUNCE_MS,
-		);
-		return () => clearTimeout(id);
-	}, [metadata, file, resumePrompt, isUpdate]);
-
-	// Auto re-preview when (file, metadata) changes. Debounced so toggling
-	// events doesn't fire N requests. AbortController cancels in-flight
-	// requests when inputs change again.
-	useEffect(() => {
-		if (!file || resumePrompt) {
-			setPreview(null);
-			setPreviewError('');
-			setMissingRequiredColumns([]);
-			return;
-		}
-		const controller = new AbortController();
-		const id = setTimeout(() => {
-			runPreview(file, metadata, controller.signal);
-		}, PREVIEW_DEBOUNCE_MS);
-		return () => {
-			clearTimeout(id);
-			controller.abort();
-		};
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [file, metadata, resumePrompt]);
-
-	// Warn on unload only if a file is staged (refresh loses it). Metadata
-	// alone is safe — sessionStorage covers it.
-	useEffect(() => {
-		if (!file) return;
-		const handler = (e) => {
-			e.preventDefault();
-			e.returnValue = '';
-		};
-		window.addEventListener('beforeunload', handler);
-		return () => window.removeEventListener('beforeunload', handler);
-	}, [file]);
 
 	const activeEventKeys = EVENTS.filter((k) => metadata.events[`has_${k}`]);
 
@@ -194,6 +146,56 @@ export default function TournamentDraftPage({
 			setPreviewing(false);
 		}
 	}, []);
+
+	// Debounced sessionStorage write on metadata change. Create mode only —
+	// in update mode the DB is the source of truth and there is no draft to
+	// persist (and persisting one would risk a stale-vs-DB collision).
+	useEffect(() => {
+		if (isUpdate) return;
+		if (resumePrompt) return;
+		const id = setTimeout(
+			() => saveDraft(metadata, { hadFile: file !== null }),
+			DRAFT_SAVE_DEBOUNCE_MS,
+		);
+		return () => clearTimeout(id);
+	}, [metadata, file, resumePrompt, isUpdate]);
+
+	// Auto re-preview when (file, metadata) changes. Debounced so toggling
+	// events doesn't fire N requests. AbortController cancels in-flight
+	// requests when inputs change again. When the file is cleared (or the
+	// resume prompt is up) we also clear any stale preview state — that
+	// state-clear is a legitimate sync of internal state to an external
+	// trigger, hence the targeted lint disable below.
+	useEffect(() => {
+		if (!file || resumePrompt) {
+			/* eslint-disable react-hooks/set-state-in-effect */
+			setPreview(null);
+			setPreviewError('');
+			setMissingRequiredColumns([]);
+			/* eslint-enable react-hooks/set-state-in-effect */
+			return;
+		}
+		const controller = new AbortController();
+		const id = setTimeout(() => {
+			runPreview(file, metadata, controller.signal);
+		}, PREVIEW_DEBOUNCE_MS);
+		return () => {
+			clearTimeout(id);
+			controller.abort();
+		};
+	}, [file, metadata, resumePrompt, runPreview]);
+
+	// Warn on unload only if a file is staged (refresh loses it). Metadata
+	// alone is safe — sessionStorage covers it.
+	useEffect(() => {
+		if (!file) return;
+		const handler = (e) => {
+			e.preventDefault();
+			e.returnValue = '';
+		};
+		window.addEventListener('beforeunload', handler);
+		return () => window.removeEventListener('beforeunload', handler);
+	}, [file]);
 
 	// ─── metadata handlers ──────────────────────────────────
 	const setName = (name) => setMetadata((m) => ({ ...m, name }));

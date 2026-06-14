@@ -29,8 +29,14 @@ export default function EditTournamentModal({
 	const [error, setError] = useState('');
 	const [isSubmitting, setIsSubmitting] = useState(false);
 
+	// Sync local form state from props whenever the modal (re)opens with a
+	// tournament. Syncing form state from props is one of the legitimate
+	// effect use cases the new lint rule over-flags; the alternative
+	// refactor (key the modal on tournament.id) is a larger change we're
+	// deferring.
 	useEffect(() => {
 		if (!isOpen || !tournament) return;
+		/* eslint-disable react-hooks/set-state-in-effect */
 		setName(tournament.name ?? '');
 		setDate(tournament.date ?? '');
 		setEventDraft({
@@ -52,6 +58,7 @@ export default function EditTournamentModal({
 			},
 		});
 		setError('');
+		/* eslint-enable react-hooks/set-state-in-effect */
 	}, [isOpen, tournament]);
 
 	if (!tournament || !eventDraft) return null;

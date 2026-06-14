@@ -44,7 +44,12 @@ export default function TournamentDetailPage() {
 		}
 	}, [id]);
 
+	// Fetch tournament data on mount and when `id` changes. The setState
+	// calls happen asynchronously inside `load`, after the effect body has
+	// returned, so the cascading-renders concern the lint rule is checking
+	// for doesn't apply here.
 	useEffect(() => {
+		// eslint-disable-next-line react-hooks/set-state-in-effect
 		load();
 	}, [load]);
 
