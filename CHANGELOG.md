@@ -10,6 +10,13 @@ visiting the leaderboard — so user-facing changes are anything those folks
 would notice. Internal refactors, test changes, and tooling updates can be
 noted under `Changed` only when they meaningfully affect contributors.
 
+## [0.4.2](https://github.com/tinydinosaurs/nsl-rankings/compare/v0.4.1...v0.4.2) (2026-06-15)
+
+
+### Fixed
+
+* **client:** satisfy eslint-plugin-react-hooks 7.1 rules ([#66](https://github.com/tinydinosaurs/nsl-rankings/issues/66)) ([d72d725](https://github.com/tinydinosaurs/nsl-rankings/commit/d72d7258c8ba3bb59babc42bd359aa8388ede490))
+
 ## [0.4.1](https://github.com/tinydinosaurs/nsl-rankings/compare/v0.4.0...v0.4.1) (2026-06-13)
 
 
