@@ -94,3 +94,92 @@
 .score-null {
 	color: var(--text-tertiary);
 }
+
+/* ── Mobile: sticky rank + name on left, total on right ────────────── */
+/*
+ * Below 640 px the table is too wide to show all columns comfortably.
+ * We keep one continuous table with overflow-x scroll, but pin the two
+ * most important columns (# rank + competitor name) to the left edge and
+ * the summary column (Total Score) to the right edge so the reader always
+ * has context while swiping through the event columns.
+ *
+ * Column index map (1-based):
+ *   1 = # (rank)   2 = Competitor   3–6 = events   7 = Total Score
+ */
+@media (max-width: 640px) {
+	/* Give rows a bit more vertical breathing room for thumbs */
+	.rankings-table th,
+	.rankings-table td {
+		padding: var(--nsl-space-sm) var(--nsl-space-xs);
+	}
+
+	/* Sticky rank column */
+	.rankings-table th:first-child,
+	.rankings-table td:first-child {
+		position: sticky;
+		left: 0;
+		z-index: 1;
+		background: var(--bg);
+		box-shadow: 2px 0 4px -2px rgba(0, 0, 0, 0.12);
+	}
+
+	/* Sticky competitor name column */
+	.rankings-table th:nth-child(2),
+	.rankings-table td:nth-child(2) {
+		position: sticky;
+		left: 2.5rem; /* matches the fixed width of the rank column */
+		z-index: 1;
+		background: var(--bg);
+		box-shadow: 2px 0 4px -2px rgba(0, 0, 0, 0.12);
+	}
+
+	/* Sticky Total Score column */
+	.rankings-table th:last-child,
+	.rankings-table td:last-child {
+		position: sticky;
+		right: 0;
+		z-index: 1;
+		background: var(--bg);
+		box-shadow: -2px 0 4px -2px rgba(0, 0, 0, 0.12);
+	}
+
+	/* Podium rows need the sticky cells to keep the row's tint */
+	.rankings-table tbody tr[data-rank='1'] td:first-child,
+	.rankings-table tbody tr[data-rank='1'] td:nth-child(2),
+	.rankings-table tbody tr[data-rank='1'] td:last-child {
+		background: var(--podium-gold-row-bg);
+	}
+	.rankings-table tbody tr[data-rank='2'] td:first-child,
+	.rankings-table tbody tr[data-rank='2'] td:nth-child(2),
+	.rankings-table tbody tr[data-rank='2'] td:last-child {
+		background: var(--podium-silver-row-bg);
+	}
+	.rankings-table tbody tr[data-rank='3'] td:first-child,
+	.rankings-table tbody tr[data-rank='3'] td:nth-child(2),
+	.rankings-table tbody tr[data-rank='3'] td:last-child {
+		background: var(--podium-bronze-row-bg);
+	}
+
+	/* Hover state also needs the sticky cells refreshed so they don't
+	   flash the default bg color on slow repaints */
+	.rankings-table tbody tr:hover td:first-child,
+	.rankings-table tbody tr:hover td:nth-child(2),
+	.rankings-table tbody tr:hover td:last-child {
+		background: var(--bg-elevated);
+	}
+	.rankings-table tbody tr[data-rank='1']:hover td:first-child,
+	.rankings-table tbody tr[data-rank='1']:hover td:nth-child(2),
+	.rankings-table tbody tr[data-rank='1']:hover td:last-child {
+		background: var(--podium-gold-row-bg);
+	}
+	.rankings-table tbody tr[data-rank='2']:hover td:first-child,
+	.rankings-table tbody tr[data-rank='2']:hover td:nth-child(2),
+	.rankings-table tbody tr[data-rank='2']:hover td:last-child {
+		background: var(--podium-silver-row-bg);
+	}
+	.rankings-table tbody tr[data-rank='3']:hover td:first-child,
+	.rankings-table tbody tr[data-rank='3']:hover td:nth-child(2),
+	.rankings-table tbody tr[data-rank='3']:hover td:last-child {
+		background: var(--podium-bronze-row-bg);
+	}
+}
