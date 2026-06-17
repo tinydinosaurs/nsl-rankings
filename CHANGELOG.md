@@ -10,6 +10,13 @@ visiting the leaderboard — so user-facing changes are anything those folks
 would notice. Internal refactors, test changes, and tooling updates can be
 noted under `Changed` only when they meaningfully affect contributors.
 
+## [0.5.0](https://github.com/tinydinosaurs/nsl-rankings/compare/v0.4.2...v0.5.0) (2026-06-17)
+
+
+### Added
+
+* **ui:** sticky-column mobile layout for rankings table ([#74](https://github.com/tinydinosaurs/nsl-rankings/issues/74)) ([48b1acf](https://github.com/tinydinosaurs/nsl-rankings/commit/48b1acfcebd676ed3847067e88e0c2a326d55945))
+
 ## [0.4.2](https://github.com/tinydinosaurs/nsl-rankings/compare/v0.4.1...v0.4.2) (2026-06-15)
 
 
