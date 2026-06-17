@@ -101,6 +101,50 @@ In the WordPress page editor:
 	.nsl-leaderboard .nsl-error {
 		color: #b00020;
 	}
+
+	/* Mobile: sticky rank + name on left, total on right */
+	@media (max-width: 640px) {
+		.nsl-leaderboard table {
+			min-width: 540px;
+		}
+		.nsl-leaderboard th,
+		.nsl-leaderboard td {
+			padding: 0.625rem 0.5rem;
+		}
+		.nsl-leaderboard th:first-child,
+		.nsl-leaderboard td:first-child {
+			position: sticky;
+			left: 0;
+			z-index: 1;
+			background: #fff;
+			box-shadow: 2px 0 4px -2px rgba(0, 0, 0, 0.12);
+		}
+		.nsl-leaderboard td:first-child {
+			background: #fff;
+		}
+		.nsl-leaderboard th:nth-child(2),
+		.nsl-leaderboard td:nth-child(2) {
+			position: sticky;
+			left: 2.5rem;
+			z-index: 1;
+			background: #fff;
+			box-shadow: 2px 0 4px -2px rgba(0, 0, 0, 0.12);
+		}
+		.nsl-leaderboard th:nth-child(2) {
+			background: #f7f7f7;
+		}
+		.nsl-leaderboard th:last-child,
+		.nsl-leaderboard td:last-child {
+			position: sticky;
+			right: 0;
+			z-index: 1;
+			background: #fff;
+			box-shadow: -2px 0 4px -2px rgba(0, 0, 0, 0.12);
+		}
+		.nsl-leaderboard th:last-child {
+			background: #f7f7f7;
+		}
+	}
 </style>
 
 <script>
