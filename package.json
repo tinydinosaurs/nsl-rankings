@@ -20,6 +20,6 @@
 		"seed:reset": "npm run --workspace=server seed:reset"
 	},
 	"devDependencies": {
-		"concurrently": "^8.2.2"
+		"concurrently": "^10.1.0"
 	}
 }
