@@ -1,0 +1,23 @@
+.bulk-action-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--nsl-space-xs);
+	padding: var(--nsl-space-2xs) var(--nsl-space-sm);
+	margin-bottom: var(--nsl-space-xs);
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+.bulk-action-count {
+	font-size: var(--nsl-size-sm);
+	font-weight: 600;
+	color: var(--text);
+}
+
+.bulk-action-buttons {
+	display: flex;
+	gap: var(--nsl-space-2xs);
+}

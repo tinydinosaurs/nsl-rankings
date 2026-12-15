@@ -17,6 +17,46 @@ const { generatePlaceholderEmail } = require('../utils/competitorUtils');
 function createRankingsRouter(db) {
 	const router = express.Router();
 
+	// Upper bound on ids per bulk-delete request. Far above the league's real
+	// size (~50 competitors), but keeps a malformed request from building a
+	// giant IN (...) list.
+	const BULK_DELETE_MAX = 500;
+
+	// Validates `req.body.ids` for the bulk-delete endpoints and returns a
+	// de-duplicated array of positive integers.
+	function parseBulkIds(body) {
+		const ids = body?.ids;
+		if (!Array.isArray(ids) || ids.length === 0) {
+			throw new ValidationError('ids must be a non-empty array');
+		}
+		if (ids.length > BULK_DELETE_MAX) {
+			throw new ValidationError(
+				`Cannot delete more than ${BULK_DELETE_MAX} records at once`,
+			);
+		}
+		if (!ids.every((id) => Number.isInteger(id) && id > 0)) {
+			throw new ValidationError('ids must contain only positive integers');
+		}
+		return [...new Set(ids)];
+	}
+
+	// Deletes rows by id from `table`, plus their tournament_results rows via
+	// `resultsFk`, in one transaction. Results are removed explicitly rather
+	// than relying on ON DELETE CASCADE so the outcome does not depend on the
+	// connection's foreign_keys pragma. Ids that no longer exist are skipped,
+	// so a stale selection in a second browser tab doesn't fail the batch.
+	function bulkDelete(table, resultsFk, ids) {
+		const placeholders = ids.map(() => '?').join(', ');
+		return db.transaction(() => {
+			db.prepare(
+				`DELETE FROM tournament_results WHERE ${resultsFk} IN (${placeholders})`,
+			).run(...ids);
+			return db
+				.prepare(`DELETE FROM ${table} WHERE id IN (${placeholders})`)
+				.run(...ids).changes;
+		})();
+	}
+
 	// GET /api/rankings — authenticated rankings table
 	router.get('/', authenticate, (req, res) => {
 		const rankings = computeRankings(db);
@@ -348,6 +388,19 @@ function createRankingsRouter(db) {
 		}),
 	);
 
+	// POST /api/rankings/competitors/bulk-delete — admin deletes several
+	// competitors (and all their results) in one transaction. Body: { ids }.
+	router.post(
+		'/competitors/bulk-delete',
+		authenticate,
+		requireAdmin,
+		asyncHandler((req, res) => {
+			const ids = parseBulkIds(req.body);
+			const deleted = bulkDelete('competitors', 'competitor_id', ids);
+			res.json({ success: true, deleted });
+		}),
+	);
+
 	// GET /api/rankings/tournaments — enhanced list with participant counts and event info
 	router.get(
 		'/tournaments',
@@ -546,6 +599,19 @@ function createRankingsRouter(db) {
 			}
 			db.prepare('DELETE FROM tournaments WHERE id = ?').run(req.params.id);
 			res.json({ success: true });
+		}),
+	);
+
+	// POST /api/rankings/tournaments/bulk-delete — admin deletes several
+	// tournaments (and all their results) in one transaction. Body: { ids }.
+	router.post(
+		'/tournaments/bulk-delete',
+		authenticate,
+		requireAdmin,
+		asyncHandler((req, res) => {
+			const ids = parseBulkIds(req.body);
+			const deleted = bulkDelete('tournaments', 'tournament_id', ids);
+			res.json({ success: true, deleted });
 		}),
 	);
 

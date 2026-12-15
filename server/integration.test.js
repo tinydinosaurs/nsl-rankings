@@ -993,6 +993,184 @@ describe('NSL Rankings Integration Tests', () => {
 		});
 	});
 
+	describe('Bulk delete endpoints', () => {
+		let competitorIds;
+		let tournamentIds;
+		let userToken;
+
+		const count = (table) =>
+			db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
+
+		beforeEach(() => {
+			const addCompetitor = db.prepare(
+				'INSERT INTO competitors (name, email) VALUES (?, ?)',
+			);
+			competitorIds = ['Ann', 'Ben', 'Cal'].map(
+				(name) =>
+					addCompetitor.run(name, `${name.toLowerCase()}@example.com`)
+						.lastInsertRowid,
+			);
+			const addTournament = db.prepare(
+				'INSERT INTO tournaments (name, date) VALUES (?, ?)',
+			);
+			tournamentIds = [
+				addTournament.run('Spring', '2024-03-01').lastInsertRowid,
+				addTournament.run('Summer', '2024-06-01').lastInsertRowid,
+			];
+			const addResult = db.prepare(
+				'INSERT INTO tournament_results (competitor_id, tournament_id, knockdowns_earned) VALUES (?, ?, ?)',
+			);
+			for (const c of competitorIds) {
+				for (const t of tournamentIds) addResult.run(c, t, 50);
+			}
+			userToken = jwt.sign(
+				{ id: 999, username: 'plainuser', role: 'user' },
+				JWT_SECRET,
+				{ expiresIn: '1h' },
+			);
+		});
+
+		describe('POST /api/rankings/competitors/bulk-delete', () => {
+			it('deletes the selected competitors and their results only', async () => {
+				const res = await request(app)
+					.post('/api/rankings/competitors/bulk-delete')
+					.set('Authorization', `Bearer ${adminToken}`)
+					.send({ ids: [competitorIds[0], competitorIds[1]] });
+
+				expect(res.status).toBe(200);
+				expect(res.body).toEqual({ success: true, deleted: 2 });
+				expect(count('competitors')).toBe(1);
+				// Only Cal's 2 results remain.
+				expect(count('tournament_results')).toBe(2);
+				expect(count('tournaments')).toBe(2);
+			});
+
+			it('removes deleted competitors from the rankings', async () => {
+				await request(app)
+					.post('/api/rankings/competitors/bulk-delete')
+					.set('Authorization', `Bearer ${adminToken}`)
+					.send({ ids: competitorIds });
+
+				const res = await request(app)
+					.get('/api/rankings')
+					.set('Authorization', `Bearer ${adminToken}`);
+				expect(res.body).toEqual([]);
+			});
+
+			it('skips ids that do not exist and reports how many were deleted', async () => {
+				const res = await request(app)
+					.post('/api/rankings/competitors/bulk-delete')
+					.set('Authorization', `Bearer ${adminToken}`)
+					.send({ ids: [competitorIds[0], 99999] });
+
+				expect(res.status).toBe(200);
+				expect(res.body.deleted).toBe(1);
+				expect(count('competitors')).toBe(2);
+			});
+
+			it('treats duplicate ids as one', async () => {
+				const res = await request(app)
+					.post('/api/rankings/competitors/bulk-delete')
+					.set('Authorization', `Bearer ${adminToken}`)
+					.send({ ids: [competitorIds[0], competitorIds[0]] });
+
+				expect(res.status).toBe(200);
+				expect(res.body.deleted).toBe(1);
+			});
+
+			it.each([
+				['missing ids', {}],
+				['empty array', { ids: [] }],
+				['non-array', { ids: '1,2' }],
+				['string ids', { ids: ['1'] }],
+				['zero', { ids: [0] }],
+				['negative', { ids: [-1] }],
+				['fractional', { ids: [1.5] }],
+			])('rejects %s with 400 and deletes nothing', async (_label, body) => {
+				const res = await request(app)
+					.post('/api/rankings/competitors/bulk-delete')
+					.set('Authorization', `Bearer ${adminToken}`)
+					.send(body);
+
+				expect(res.status).toBe(400);
+				expect(count('competitors')).toBe(3);
+			});
+
+			it('rejects more than 500 ids', async () => {
+				const ids = Array.from({ length: 501 }, (_, i) => i + 1);
+				const res = await request(app)
+					.post('/api/rankings/competitors/bulk-delete')
+					.set('Authorization', `Bearer ${adminToken}`)
+					.send({ ids });
+
+				expect(res.status).toBe(400);
+				expect(count('competitors')).toBe(3);
+			});
+
+			it('requires authentication', async () => {
+				const res = await request(app)
+					.post('/api/rankings/competitors/bulk-delete')
+					.send({ ids: competitorIds });
+				expect(res.status).toBe(401);
+				expect(count('competitors')).toBe(3);
+			});
+
+			it('requires the admin role', async () => {
+				const res = await request(app)
+					.post('/api/rankings/competitors/bulk-delete')
+					.set('Authorization', `Bearer ${userToken}`)
+					.send({ ids: competitorIds });
+				expect(res.status).toBe(403);
+				expect(count('competitors')).toBe(3);
+			});
+		});
+
+		describe('POST /api/rankings/tournaments/bulk-delete', () => {
+			it('deletes the selected tournaments and their results only', async () => {
+				const res = await request(app)
+					.post('/api/rankings/tournaments/bulk-delete')
+					.set('Authorization', `Bearer ${adminToken}`)
+					.send({ ids: [tournamentIds[0]] });
+
+				expect(res.status).toBe(200);
+				expect(res.body).toEqual({ success: true, deleted: 1 });
+				expect(count('tournaments')).toBe(1);
+				// 3 competitors × 1 remaining tournament.
+				expect(count('tournament_results')).toBe(3);
+				expect(count('competitors')).toBe(3);
+			});
+
+			it('deletes every tournament when all ids are sent', async () => {
+				const res = await request(app)
+					.post('/api/rankings/tournaments/bulk-delete')
+					.set('Authorization', `Bearer ${adminToken}`)
+					.send({ ids: tournamentIds });
+
+				expect(res.body.deleted).toBe(2);
+				expect(count('tournaments')).toBe(0);
+				expect(count('tournament_results')).toBe(0);
+			});
+
+			it('rejects an invalid body with 400', async () => {
+				const res = await request(app)
+					.post('/api/rankings/tournaments/bulk-delete')
+					.set('Authorization', `Bearer ${adminToken}`)
+					.send({ ids: [] });
+				expect(res.status).toBe(400);
+				expect(count('tournaments')).toBe(2);
+			});
+
+			it('requires the admin role', async () => {
+				const res = await request(app)
+					.post('/api/rankings/tournaments/bulk-delete')
+					.set('Authorization', `Bearer ${userToken}`)
+					.send({ ids: tournamentIds });
+				expect(res.status).toBe(403);
+				expect(count('tournaments')).toBe(2);
+			});
+		});
+	});
+
 	describe('Public Leaderboard Endpoint', () => {
 		it('should return 200 with rankings/tournament_count/last_updated shape without auth', async () => {
 			const response = await request(app).get('/api/rankings/public');
