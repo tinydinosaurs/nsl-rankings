@@ -1003,10 +1003,20 @@ describe('NSL Rankings Integration Tests', () => {
 			expect(response.body).toHaveProperty('last_updated');
 		});
 
-		it('should set Cache-Control: public, max-age=300 so embeds can cache the response', async () => {
+		it('should set a short Cache-Control with stale-while-revalidate so embeds can cache the response', async () => {
 			const response = await request(app).get('/api/rankings/public');
 			expect(response.status).toBe(200);
-			expect(response.headers['cache-control']).toBe('public, max-age=300');
+			expect(response.headers['cache-control']).toBe(
+				'public, max-age=60, stale-while-revalidate=240',
+			);
+		});
+
+		it('should not set a public Cache-Control on the authenticated rankings endpoint', async () => {
+			const response = await request(app)
+				.get('/api/rankings')
+				.set('Authorization', `Bearer ${adminToken}`);
+			expect(response.status).toBe(200);
+			expect(response.headers['cache-control'] ?? '').not.toContain('max-age');
 		});
 
 		it('should return real ranking data after a tournament is committed', async () => {

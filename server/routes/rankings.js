@@ -24,8 +24,11 @@ function createRankingsRouter(db) {
 	});
 
 	// GET /api/rankings/public — public rankings table (no auth required)
-	// Cached for 5 minutes so embeds on external sites (e.g. the WordPress
-	// leaderboard page) survive traffic spikes without hammering the server.
+	// Fresh for 1 minute, then served stale for up to 4 more while the browser
+	// refetches in the background. Embeds on external sites (e.g. the WordPress
+	// leaderboard page) still absorb traffic spikes, and edits show up within a
+	// minute instead of five. Admin pages should use GET /api/rankings instead,
+	// which is never cached.
 	router.get('/public', (req, res) => {
 		const rankings = computeRankings(db);
 		const { tournament_count, last_updated } = db
@@ -33,7 +36,7 @@ function createRankingsRouter(db) {
 				`SELECT COUNT(*) as tournament_count, MAX(date) as last_updated FROM tournaments`,
 			)
 			.get();
-		res.set('Cache-Control', 'public, max-age=300');
+		res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=240');
 		res.json({ rankings, tournament_count, last_updated });
 	});
 
