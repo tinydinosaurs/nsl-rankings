@@ -10,6 +10,18 @@ visiting the leaderboard — so user-facing changes are anything those folks
 would notice. Internal refactors, test changes, and tooling updates can be
 noted under `Changed` only when they meaningfully affect contributors.
 
+## [0.6.0](https://github.com/tinydinosaurs/nsl-rankings/compare/v0.5.0...v0.6.0) (2026-12-15)
+
+
+### Added
+
+* **admin:** bulk delete competitors and tournaments ([#38](https://github.com/tinydinosaurs/nsl-rankings/issues/38)) ([2ae9908](https://github.com/tinydinosaurs/nsl-rankings/commit/2ae9908b719dd3cc0b19405c26463bfbb669d22d))
+
+
+### Fixed
+
+* **rankings:** stop the admin dashboard showing stale leaderboard data ([#37](https://github.com/tinydinosaurs/nsl-rankings/issues/37)) ([4e3ba57](https://github.com/tinydinosaurs/nsl-rankings/commit/4e3ba5768536b3794d7759686e5c0e88322ab923))
+
 ## [0.5.0](https://github.com/tinydinosaurs/nsl-rankings/compare/v0.4.2...v0.5.0) (2026-06-17)
 
 
