@@ -35,7 +35,9 @@ export default function AdminPage() {
 	useEffect(() => {
 		api.get('/rankings/competitors').then((r) => setCompetitors(r.data));
 		api.get('/rankings/tournaments').then((r) => setTournaments(r.data));
-		api.get('/rankings/public').then((r) => setRankings(r.data.rankings));
+		// Use the authenticated endpoint, not /rankings/public: the public one is
+		// browser-cached for embeds, so the dashboard would lag behind edits.
+		api.get('/rankings').then((r) => setRankings(r.data));
 	}, []);
 
 	const placeholderCount =

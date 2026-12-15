@@ -30,8 +30,9 @@ The `/api/rankings/public` endpoint already:
 
 - Requires no authentication
 - Returns JSON in the shape `{ rankings, tournament_count, last_updated }`
-- Sends `Cache-Control: public, max-age=300` so the browser caches it for
-  5 minutes (handles traffic spikes without hammering the server)
+- Sends `Cache-Control: public, max-age=60, stale-while-revalidate=240` so the browser treats it as
+  fresh for 1 minute and can keep serving it for 4 more while it refetches
+  in the background (handles traffic spikes without hammering the server)
 
 ## Step 1 — Add a Custom HTML block
 
@@ -266,15 +267,18 @@ In the WordPress page editor:
 
 ## Caching behavior
 
-The server sends `Cache-Control: public, max-age=300`, so the browser will
-reuse the response for up to 5 minutes before re-fetching. That means:
+The server sends `Cache-Control: public, max-age=60, stale-while-revalidate=240`. The browser reuses
+the response without asking for 1 minute. For the next 4 minutes it shows the
+saved copy instantly and fetches a fresh one in the background, so the page
+after that shows new data. That means:
 
-- After an admin uploads a new tournament, embedded copies may show the old
-  data for up to 5 minutes
+- After an admin uploads a new tournament, embedded copies usually update
+  within a minute or two, and never show data more than 5 minutes old
 - Hard-refreshing the WordPress page (Cmd/Ctrl + Shift + R) bypasses the
   cache and forces a fresh fetch
 
-If you ever need a different cache window, change the `max-age` value in
+If you ever need a different cache window, change the `max-age` /
+`stale-while-revalidate` values in
 `server/routes/rankings.js` (the `/public` route).
 
 ## Customizing the styling
@@ -292,7 +296,7 @@ into the rest of the page.
 ## If traffic ever becomes a concern
 
 The endpoint is already light (a few KB of JSON, no images, no auth) and is
-cached by the browser for 5 minutes. If the WordPress page ever gets enough
+cached by the browser for 1–5 minutes. If the WordPress page ever gets enough
 traffic that you see load on the Rankings server, drop a Cloudflare (or
 similar) edge cache in front of `rankings.example.com` — no app changes
 required.
