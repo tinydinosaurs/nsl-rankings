@@ -34,7 +34,8 @@ const SCHEMA = `
     total_points_knockdowns REAL NOT NULL DEFAULT 120,
     total_points_distance REAL NOT NULL DEFAULT 120,
     total_points_speed REAL NOT NULL DEFAULT 120,
-    total_points_woods REAL NOT NULL DEFAULT 120
+    total_points_woods REAL NOT NULL DEFAULT 120,
+    amateurs_ranked INTEGER NOT NULL DEFAULT 1
   );
   CREATE TABLE tournament_results (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -44,6 +45,7 @@ const SCHEMA = `
     distance_earned REAL,
     speed_earned REAL,
     woods_earned REAL,
+    division TEXT CHECK(division IN ('pro', 'amateur', 'youth')),
     UNIQUE(competitor_id, tournament_id)
   );
 `;

@@ -4,7 +4,12 @@ const {
 	computeRankings,
 	getCompetitorHistory,
 	computeCompetitorScores,
+	isResultCounted,
 } = require('../db/rankings');
+const { isValidDivision } = require('../constants/divisions');
+const {
+	assertDivisionsKnownIfAmateursExcluded,
+} = require('../utils/divisionChecks');
 const {
 	NotFoundError,
 	ValidationError,
@@ -55,6 +60,19 @@ function createRankingsRouter(db) {
 				.prepare(`DELETE FROM ${table} WHERE id IN (${placeholders})`)
 				.run(...ids).changes;
 		})();
+	}
+
+	// Validates an optional `division` from a request body.
+	// Returns undefined when absent (leave unchanged), else 'pro' | 'amateur' | null.
+	function parseDivisionInput(value) {
+		if (value === undefined) return undefined;
+		const normalized = value === '' ? null : value;
+		if (!isValidDivision(normalized)) {
+			throw new ValidationError(
+				'division must be "pro", "amateur", "youth", or null',
+			);
+		}
+		return normalized;
 	}
 
 	// GET /api/rankings — authenticated rankings table
@@ -191,6 +209,8 @@ function createRankingsRouter(db) {
                         tr.distance_earned,
                         tr.speed_earned,
                         tr.woods_earned,
+                        tr.division,
+                        t.amateurs_ranked,
                         (SELECT COUNT(*) + 1
                          FROM tournament_results tr2
                          WHERE tr2.tournament_id = tr.tournament_id
@@ -217,9 +237,19 @@ function createRankingsRouter(db) {
 			// Suppress earned values for events disabled on that tournament,
 			// so disabled events render as null (shown as '—') on the frontend.
 			// tournament_rank passes through via ...r spread.
+			// `counted` is false for amateur results from tournaments that don't
+			// rank amateurs; the competitor page flags those rows.
 			const results = rawResults.map(
-				({ has_knockdowns, has_distance, has_speed, has_woods, ...r }) => ({
+				({
+					has_knockdowns,
+					has_distance,
+					has_speed,
+					has_woods,
+					amateurs_ranked,
+					...r
+				}) => ({
 					...r,
+					counted: isResultCounted(r.division, amateurs_ranked),
 					knockdowns_earned: has_knockdowns ? r.knockdowns_earned : null,
 					distance_earned: has_distance ? r.distance_earned : null,
 					speed_earned: has_speed ? r.speed_earned : null,
@@ -465,7 +495,8 @@ function createRankingsRouter(db) {
         tr.knockdowns_earned,
         tr.distance_earned,
         tr.speed_earned,
-        tr.woods_earned
+        tr.woods_earned,
+        tr.division
       FROM tournament_results tr
       JOIN competitors c ON c.id = tr.competitor_id
       WHERE tr.tournament_id = ?
@@ -498,6 +529,7 @@ function createRankingsRouter(db) {
 
 				return {
 					...p,
+					counted: isResultCounted(p.division, tournament.amateurs_ranked),
 					scores,
 				};
 			});
@@ -527,6 +559,7 @@ function createRankingsRouter(db) {
 				total_points_distance = 120,
 				total_points_speed = 120,
 				total_points_woods = 120,
+				amateurs_ranked = 1,
 			} = req.body;
 
 			if (!date) {
@@ -564,8 +597,9 @@ function createRankingsRouter(db) {
 					`
       INSERT INTO tournaments
         (name, date, has_knockdowns, has_distance, has_speed, has_woods,
-         total_points_knockdowns, total_points_distance, total_points_speed, total_points_woods)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         total_points_knockdowns, total_points_distance, total_points_speed, total_points_woods,
+         amateurs_ranked)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
 				)
 				.run(
@@ -579,6 +613,7 @@ function createRankingsRouter(db) {
 					total_points_distance,
 					total_points_speed,
 					total_points_woods,
+					amateurs_ranked ? 1 : 0,
 				);
 
 			res.status(201).json({ id: result.lastInsertRowid });
@@ -659,6 +694,7 @@ function createRankingsRouter(db) {
 				total_points_distance,
 				total_points_speed,
 				total_points_woods,
+				amateurs_ranked,
 			} = req.body;
 
 			// Validate required fields
@@ -740,15 +776,23 @@ function createRankingsRouter(db) {
 				updates.push('total_points_woods = ?');
 				values.push(total_points_woods);
 			}
+			if (amateurs_ranked !== undefined) {
+				updates.push('amateurs_ranked = ?');
+				values.push(amateurs_ranked ? 1 : 0);
+			}
 
 			if (updates.length === 0) {
 				throw new ValidationError('No valid fields provided for update');
 			}
 
-			// Perform the update
+			// Perform the update. Turning off amateur ranking is rejected (and
+			// rolled back) if any existing result has no division.
 			values.push(req.params.id);
 			const query = `UPDATE tournaments SET ${updates.join(', ')} WHERE id = ?`;
-			db.prepare(query).run(...values);
+			db.transaction(() => {
+				db.prepare(query).run(...values);
+				assertDivisionsKnownIfAmateursExcluded(db, req.params.id);
+			})();
 
 			// Return updated tournament
 			const updatedTournament = db
@@ -772,6 +816,7 @@ function createRankingsRouter(db) {
 				speed_earned,
 				woods_earned,
 			} = req.body;
+			const division = parseDivisionInput(req.body.division);
 
 			if (!competitor_id || !tournament_id) {
 				throw new ValidationError(
@@ -808,25 +853,31 @@ function createRankingsRouter(db) {
 				}
 			}
 
-			db.prepare(
+			const upsertResult = db.prepare(
 				`
       INSERT INTO tournament_results
-        (competitor_id, tournament_id, knockdowns_earned, distance_earned, speed_earned, woods_earned)
-      VALUES (?, ?, ?, ?, ?, ?)
+        (competitor_id, tournament_id, knockdowns_earned, distance_earned, speed_earned, woods_earned, division)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(competitor_id, tournament_id) DO UPDATE SET
         knockdowns_earned = excluded.knockdowns_earned,
         distance_earned = excluded.distance_earned,
         speed_earned = excluded.speed_earned,
-        woods_earned = excluded.woods_earned
+        woods_earned = excluded.woods_earned,
+        division = excluded.division
     `,
-			).run(
-				competitor_id,
-				tournament_id,
-				knockdowns_earned ?? null,
-				distance_earned ?? null,
-				speed_earned ?? null,
-				woods_earned ?? null,
 			);
+			db.transaction(() => {
+				upsertResult.run(
+					competitor_id,
+					tournament_id,
+					knockdowns_earned ?? null,
+					distance_earned ?? null,
+					speed_earned ?? null,
+					woods_earned ?? null,
+					division ?? null,
+				);
+				assertDivisionsKnownIfAmateursExcluded(db, tournament_id);
+			})();
 
 			// Fetch and return the created/updated result
 			const savedResult = db
@@ -847,6 +898,7 @@ function createRankingsRouter(db) {
 		asyncHandler((req, res) => {
 			const { knockdowns_earned, distance_earned, speed_earned, woods_earned } =
 				req.body;
+			const division = parseDivisionInput(req.body.division);
 
 			// Get the existing result
 			const result = db
@@ -880,26 +932,32 @@ function createRankingsRouter(db) {
 			}
 
 			// Update the result with new scores
-			db.prepare(
+			const updateResult = db.prepare(
 				`
       UPDATE tournament_results SET
         knockdowns_earned = ?,
         distance_earned = ?,
         speed_earned = ?,
-        woods_earned = ?
+        woods_earned = ?,
+        division = ?
       WHERE id = ?
     `,
-			).run(
-				knockdowns_earned !== undefined
-					? knockdowns_earned
-					: result.knockdowns_earned,
-				distance_earned !== undefined
-					? distance_earned
-					: result.distance_earned,
-				speed_earned !== undefined ? speed_earned : result.speed_earned,
-				woods_earned !== undefined ? woods_earned : result.woods_earned,
-				req.params.id,
 			);
+			db.transaction(() => {
+				updateResult.run(
+					knockdowns_earned !== undefined
+						? knockdowns_earned
+						: result.knockdowns_earned,
+					distance_earned !== undefined
+						? distance_earned
+						: result.distance_earned,
+					speed_earned !== undefined ? speed_earned : result.speed_earned,
+					woods_earned !== undefined ? woods_earned : result.woods_earned,
+					division !== undefined ? division : result.division,
+					req.params.id,
+				);
+				assertDivisionsKnownIfAmateursExcluded(db, result.tournament_id);
+			})();
 
 			// Return the updated result with competitor/tournament info for context
 			const updatedResult = db
@@ -913,6 +971,7 @@ function createRankingsRouter(db) {
         tr.distance_earned,
         tr.speed_earned,
         tr.woods_earned,
+        tr.division,
         c.name as competitor_name,
         t.name as tournament_name,
         t.date as tournament_date

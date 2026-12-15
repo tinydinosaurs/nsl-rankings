@@ -9,6 +9,11 @@ import EditResultModal from '../../components/shared/EditResultModal/EditResultM
 import AddResultModal from '../../components/shared/AddResultModal/AddResultModal.jsx';
 import EditCompetitorModal from '../../components/shared/EditCompetitorModal/EditCompetitorModal.jsx';
 import { formatScore } from '../../utils/formatScore.js';
+import {
+	DIVISION_LABELS,
+	notCountedLabel,
+	SCORING_HELP_PATH,
+} from '../../constants/divisions.js';
 import './CompetitorDetailPage.css';
 
 function ScoreCard({ label, score, rawValue, variant }) {
@@ -92,6 +97,16 @@ export default function CompetitorDetailPage() {
 	const isPlaceholder =
 		!competitor?.email || competitor.email.endsWith('.nsl@placeholder.local');
 
+	// Results stored but excluded from rankings (amateur scores at tournaments
+	// that don't rank amateurs). Surfaced in a banner and per row.
+	const excludedResults = history.filter((r) => r.counted === false);
+	const countedCount = history.length - excludedResults.length;
+	const hasDivisions = history.some((r) => r.division);
+	const hasExcludedYouth = excludedResults.some((r) => r.division === 'youth');
+	const hasExcludedAmateur = excludedResults.some(
+		(r) => r.division === 'amateur',
+	);
+
 	if (loading) return <div className="page-loading">Loading competitor…</div>;
 	if (error) return <div className="alert alert-error">{error}</div>;
 	if (!competitor) return <EmptyState message="Competitor not found." />;
@@ -109,6 +124,44 @@ export default function CompetitorDetailPage() {
 					</button>
 				}
 			/>
+
+			{excludedResults.length > 0 && (
+				<div
+					className="alert alert-info competitor-detail__excluded-banner"
+					data-testid="excluded-scores-banner"
+				>
+					<p>
+						<strong>
+							{excludedResults.length} of {history.length} tournament result
+							{history.length === 1 ? '' : 's'}{' '}
+							{excludedResults.length === 1 ? "doesn't" : "don't"} count toward{' '}
+							{competitor.name}&apos;s ranking.
+						</strong>
+						{hasExcludedYouth && ' Youth division scores never count.'}
+						{hasExcludedAmateur &&
+							" Amateur scores aren't ranked at tournaments where pro and amateur competed under different rules."}
+					</p>
+					<p>
+						{excludedResults.length <= 3 ? (
+							<>
+								Not counted:{' '}
+								{excludedResults.map((r, i) => (
+									<span key={r.result_id}>
+										{i > 0 && ' · '}
+										<Link to={`/admin/tournaments/${r.tournament_id}`}>
+											{r.tournament_name || r.tournament_date}
+										</Link>
+									</span>
+								))}
+								.{' '}
+							</>
+						) : (
+							"They're marked in the history below. "
+						)}
+						<Link to={SCORING_HELP_PATH}>How rankings are calculated →</Link>
+					</p>
+				</div>
+			)}
 
 			{/* Profile */}
 			<section className="card competitor-detail__profile">
@@ -155,6 +208,14 @@ export default function CompetitorDetailPage() {
 			{scores && (
 				<section className="card competitor-detail__scores">
 					<h2 className="section-title">Career Scores</h2>
+					{excludedResults.length > 0 && (
+						<p
+							className="competitor-detail__scores-basis"
+							data-testid="career-scores-basis"
+						>
+							Based on {countedCount} of {history.length} tournaments.
+						</p>
+					)}
 					<div className="score-cards">
 						<ScoreCard
 							label="Knockdowns"
@@ -202,6 +263,8 @@ export default function CompetitorDetailPage() {
 								<tr>
 									<th>Tournament</th>
 									<th>Date</th>
+									{hasDivisions && <th>Division</th>}
+									{excludedResults.length > 0 && <th>Status</th>}
 									<th>Knockdowns</th>
 									<th>Distance</th>
 									<th>Speed</th>
@@ -221,14 +284,37 @@ export default function CompetitorDetailPage() {
 											</Link>
 										</td>
 										<td>{result.tournament_date}</td>
-										<td className="score-cell">
-											{result.knockdowns_earned ?? '—'}
-										</td>
-										<td className="score-cell">
-											{result.distance_earned ?? '—'}
-										</td>
-										<td className="score-cell">{result.speed_earned ?? '—'}</td>
-										<td className="score-cell">{result.woods_earned ?? '—'}</td>
+										{hasDivisions && (
+											<td>
+												{result.division
+													? DIVISION_LABELS[result.division]
+													: '—'}
+											</td>
+										)}
+										{excludedResults.length > 0 && (
+											<td>
+												{result.counted === false ? (
+													<Badge
+														text={notCountedLabel(result.division)}
+														variant="neutral"
+													/>
+												) : (
+													<span className="profile-field__muted">Counted</span>
+												)}
+											</td>
+										)}
+										{['knockdowns', 'distance', 'speed', 'woods'].map((key) => (
+											<td
+												key={key}
+												className={
+													result.counted === false
+														? 'score-cell score-not-counted'
+														: 'score-cell'
+												}
+											>
+												{result[`${key}_earned`] ?? '—'}
+											</td>
+										))}
 										<td className="row-actions">
 											<button
 												className="btn btn-sm btn-secondary"

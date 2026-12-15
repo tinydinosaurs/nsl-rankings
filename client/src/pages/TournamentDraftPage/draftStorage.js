@@ -9,7 +9,8 @@
  */
 
 const DRAFT_KEY = 'nsl:draft:tournament';
-const DRAFT_VERSION = 1;
+// v2: added `amateurs_ranked`. Older drafts are discarded on load.
+const DRAFT_VERSION = 2;
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
@@ -29,12 +30,15 @@ export function defaultMetadata() {
 			total_points_speed: 120,
 			total_points_woods: 120,
 		},
+		// Pro/am: false when the tournament ran different event rules for
+		// amateurs, so their scores don't count toward rankings.
+		amateurs_ranked: true,
 	};
 }
 
 /**
  * True if the given metadata deep-equals the default-shape draft (blank name,
- * today's date, all events on, all totals 120). Used to decide whether to
+ * today's date, all events on, all totals 120, amateurs ranked). Used to decide whether to
  * confirm on Cancel and whether to show the resume prompt on mount.
  */
 export function isEmptyMetadata(metadata) {
@@ -47,6 +51,7 @@ export function isEmptyMetadata(metadata) {
 	for (const k of Object.keys(d.points)) {
 		if (metadata.points[k] !== d.points[k]) return false;
 	}
+	if (metadata.amateurs_ranked !== d.amateurs_ranked) return false;
 	return true;
 }
 

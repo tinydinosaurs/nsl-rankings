@@ -13,6 +13,10 @@ import Modal from '../../components/shared/Modal/Modal.jsx';
  *      three-button choice — Cancel / Update existing results / Replace all
  *      results — and the body copy describes both modes side-by-side so the
  *      admin can choose without leaving the modal.
+ *   4. Some results will be saved but won't count toward rankings: amateur
+ *      results when the tournament doesn't rank amateurs
+ *      (`excludedAmateurCount`), and youth results, which never count
+ *      (`excludedYouthCount`).
  *
  * The `onConfirm` callback receives the chosen commit mode:
  *   - `'upsert'`  — overwrite scores for matches, add new competitors, leave
@@ -31,6 +35,8 @@ export default function CommitConfirmModal({
 	missingEventColumns = [],
 	willReplaceExistingResults = false,
 	existingResultCount = 0,
+	excludedAmateurCount = 0,
+	excludedYouthCount = 0,
 }) {
 	if (!isOpen) return null;
 
@@ -87,6 +93,31 @@ export default function CommitConfirmModal({
 								</li>
 							))}
 						</ul>
+					</section>
+				)}
+
+				{excludedAmateurCount > 0 && (
+					<section className="confirm-section">
+						<h3>Amateur scores won&apos;t count</h3>
+						<p>
+							<strong>{excludedAmateurCount}</strong> amateur{' '}
+							{excludedAmateurCount === 1 ? 'result' : 'results'} will be saved
+							but not counted toward rankings, because{' '}
+							<strong>Rank amateur scores</strong> is unchecked for this
+							tournament. Pro results count as usual.
+						</p>
+					</section>
+				)}
+
+				{excludedYouthCount > 0 && (
+					<section className="confirm-section">
+						<h3>Youth scores won&apos;t count</h3>
+						<p>
+							<strong>{excludedYouthCount}</strong> youth{' '}
+							{excludedYouthCount === 1 ? 'result' : 'results'} will be saved
+							but not counted toward rankings. Youth division scores never
+							count.
+						</p>
 					</section>
 				)}
 

@@ -10,6 +10,11 @@ import AddResultModal from '../../components/shared/AddResultModal/AddResultModa
 import Badge from '../../components/shared/Badge/Badge.jsx';
 import { EVENT_LIST as EVENTS } from '../../constants/events.js';
 import { formatScore as fmt } from '../../utils/formatScore.js';
+import {
+	DIVISION_LABELS,
+	notCountedLabel,
+	SCORING_HELP_PATH,
+} from '../../constants/divisions.js';
 import '../../styles/podium.css';
 import './TournamentDetailPage.css';
 
@@ -109,6 +114,12 @@ export default function TournamentDetailPage() {
 		woods: 'woods',
 	};
 
+	const hasDivisions = participants.some((p) => p.division);
+	const amateursExcluded = tournament.amateurs_ranked === 0;
+	const excludedCount = participants.filter(
+		(p) => p.counted === false && p.division === 'amateur',
+	).length;
+
 	const participantsWithTotal = participants.map((p) => ({
 		...p,
 		totalEarned: activeEvents.reduce(
@@ -154,6 +165,22 @@ export default function TournamentDetailPage() {
 					</>
 				}
 			/>
+
+			{amateursExcluded && (
+				<div
+					className="alert alert-info"
+					data-testid="amateurs-excluded-banner"
+				>
+					<strong>
+						Amateur scores from this tournament don&apos;t count toward
+						rankings.
+					</strong>{' '}
+					Pro and amateur competed under different rules
+					{excludedCount > 0 &&
+						`, so ${excludedCount} amateur result${excludedCount === 1 ? ' is' : 's are'} saved but not ranked`}
+					. <Link to={SCORING_HELP_PATH}>How rankings are calculated →</Link>
+				</div>
+			)}
 
 			{/* Events */}
 			<section className="card tournament-detail__events">
@@ -313,6 +340,7 @@ export default function TournamentDetailPage() {
 											</span>
 										)}
 									</th>
+									{hasDivisions && <th>Division</th>}
 									{activeEvents.map(({ key, label }) => (
 										<th
 											key={label}
@@ -359,20 +387,42 @@ export default function TournamentDetailPage() {
 													<Badge text="Non-member" variant="neutral" />
 												</>
 											)}
+											{p.counted === false && (
+												<>
+													{' '}
+													<Badge
+														text={notCountedLabel(p.division)}
+														variant="neutral"
+													/>
+												</>
+											)}
 										</td>
+										{hasDivisions && (
+											<td>{p.division ? DIVISION_LABELS[p.division] : '—'}</td>
+										)}
 										{activeEvents.map(({ key }) => (
 											<td
 												key={key}
-												className={
-													p[`${key}_earned`] === null
-														? 'score-cell null-score'
-														: 'score-cell'
-												}
+												className={[
+													'score-cell',
+													p[`${key}_earned`] === null && 'null-score',
+													p.counted === false && 'score-not-counted',
+												]
+													.filter(Boolean)
+													.join(' ')}
 											>
 												{fmt(p[`${key}_earned`])}
 											</td>
 										))}
-										<td className="score-cell total-earned">{p.totalEarned}</td>
+										<td
+											className={
+												p.counted === false
+													? 'score-cell total-earned score-not-counted'
+													: 'score-cell total-earned'
+											}
+										>
+											{p.totalEarned}
+										</td>
 										<td className="row-actions">
 											<button
 												className="btn btn-sm btn-secondary"
@@ -441,7 +491,9 @@ export default function TournamentDetailPage() {
 				isOpen={editTournamentOpen}
 				tournament={tournament}
 				onClose={() => setEditTournamentOpen(false)}
-				onSaved={(updated) => setTournament((t) => ({ ...t, ...updated }))}
+				// Reload rather than merge: changing "Rank amateur scores" changes
+				// which participant rows count.
+				onSaved={load}
 			/>
 
 			{addResultOpen && (

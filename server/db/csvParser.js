@@ -3,6 +3,7 @@ const Papa = require('papaparse');
 
 const { EVENTS } = require('../constants/events');
 const { generatePlaceholderEmail } = require('../utils/competitorUtils');
+const { parseDivisionText } = require('../constants/divisions');
 
 // Aliases: maps various human-entered column names to canonical event names
 // NOTE: if you add or change aliases here, also update the "CSV format" section
@@ -48,6 +49,9 @@ const COLUMN_ALIASES = {
 		'nsl_member',
 		'nslmember',
 	],
+	// Pro / amateur division. Optional unless the tournament doesn't rank
+	// amateurs (see parseCSV). Values are matched in constants/divisions.js.
+	division: ['division', 'div', 'class', 'pro/am', 'pro-am'],
 };
 
 // Known non-score designations — treated as null (not scored, not penalized).
@@ -93,16 +97,34 @@ function detectColumn(header, field) {
 }
 
 /**
- * Given raw CSV text and tournament settings (which events are active, total points per event),
- * parse and return:
+ * Given raw CSV text and tournament settings (which events are active, total points per event,
+ * whether amateur scores count), parse and return:
  *   { competitors: [...], warnings: [...], errors: [...] }
  *
- * Each competitor: { name, knockdowns_earned, distance_earned, speed_earned, woods_earned }
+ * Each competitor: { name, knockdowns_earned, distance_earned, speed_earned, woods_earned, division }
  * null = event not present in this tournament
  * 0 = event present but blank/zero in spreadsheet
+ *
+ * Division ('pro' | 'amateur' | 'youth' | null):
+ *   - Missing column: every row null (tournament had no divisions), unless
+ *     `amateursRanked` is false → required-column error ('division'), since
+ *     we must know who's amateur.
+ *   - Unrecognized non-blank value (e.g. "Jr"): null, and the row must be
+ *     resolved before saving *whatever the tournament setting*, because it
+ *     might be a youth row (which never counts).
+ *   - Blank cell: null. Must be resolved only when `amateursRanked` is false;
+ *     otherwise harmless (no division → counts).
+ *   Rows with a blank or unrecognized value carry `division_raw` (the
+ *   original text, '' when blank) and `division_required` (true when the
+ *   admin must pick a division before commit; the client blocks on it and
+ *   the commit route re-checks).
  */
 function parseCSV(csvText, tournamentSettings) {
-	const { activeEvents, totalPoints } = tournamentSettings;
+	const {
+		activeEvents,
+		totalPoints,
+		amateursRanked = true,
+	} = tournamentSettings;
 	const warnings = [];
 	const errors = [];
 	// Structured list of required columns that were missing from the header
@@ -166,7 +188,7 @@ function parseCSV(csvText, tournamentSettings) {
 	// Map column indices
 	const colMap = {};
 	headerRow.forEach((h, i) => {
-		for (const field of ['name', 'email', 'is_member', ...EVENTS]) {
+		for (const field of ['name', 'email', 'is_member', 'division', ...EVENTS]) {
 			if (!colMap[field] && detectColumn(h, field)) {
 				colMap[field] = i;
 			}
@@ -187,6 +209,15 @@ function parseCSV(csvText, tournamentSettings) {
 			'No membership column found (e.g. "member" or "NSL member"). Add the column and re-upload. Use "yes"/"no" — blank cells will be treated as non-members.',
 		);
 		missingRequiredColumns.push('is_member');
+	}
+
+	// Division column is required only when amateur scores don't count —
+	// without it we can't tell whose scores to exclude.
+	if (!amateursRanked && colMap.division === undefined) {
+		errors.push(
+			'No division column found (e.g. "Division" with "Pro" / "Am"). This tournament doesn\'t rank amateur scores, so every row needs a division. Add the column and re-upload, or turn "Rank amateur scores" back on if this tournament had no separate amateur rules.',
+		);
+		missingRequiredColumns.push('division');
 	}
 
 	// If any required column was missing, return early with the structured
@@ -220,6 +251,8 @@ function parseCSV(csvText, tournamentSettings) {
 	const competitors = [];
 	const competitorsWithoutEmail = [];
 	const blankMembershipRows = [];
+	const unrecognizedDivisionRows = []; // "Name (\"Jr\")" — always must resolve
+	const blankDivisionRows = []; // names with a blank division cell
 	const seenEmails = new Set();
 	// Aggregate non-score values by event + value so admins see
 	// "Distance: 3 row(s) marked DNS" instead of 3 separate per-row warnings.
@@ -272,6 +305,25 @@ function parseCSV(csvText, tournamentSettings) {
 				competitor.is_member = false;
 			} else {
 				competitor.is_member = parsed;
+			}
+		}
+
+		// Division: null when the column is absent (tournament had no divisions).
+		competitor.division = null;
+		if (colMap.division !== undefined) {
+			const rawDivision = (row[colMap.division] ?? '').toString().trim();
+			const parsedDivision = parseDivisionText(rawDivision);
+			if (parsedDivision) {
+				competitor.division = parsedDivision;
+			} else {
+				competitor.division_raw = rawDivision;
+				if (rawDivision) {
+					competitor.division_required = true;
+					unrecognizedDivisionRows.push(`${rawName} ("${rawDivision}")`);
+				} else {
+					competitor.division_required = !amateursRanked;
+					blankDivisionRows.push(rawName);
+				}
 			}
 		}
 
@@ -341,6 +393,21 @@ function parseCSV(csvText, tournamentSettings) {
 	if (blankMembershipRows.length > 0) {
 		warnings.push(
 			`${blankMembershipRows.length} row(s) had no membership value and will be saved as non-members.`,
+		);
+	}
+
+	// Division values we couldn't use. Unrecognized text always needs a pick
+	// (it could be youth); blank cells only when amateurs aren't ranked.
+	if (unrecognizedDivisionRows.length > 0) {
+		warnings.push(
+			`division: ${unrecognizedDivisionRows.length} row(s) have an unrecognized division — pick Pro, Amateur, or Youth for each in the preview before saving: [${unrecognizedDivisionRows.join(', ')}]`,
+		);
+	}
+	if (blankDivisionRows.length > 0) {
+		warnings.push(
+			amateursRanked
+				? `division: ${blankDivisionRows.length} row(s) have a blank division — saved with no division (counted as usual): [${blankDivisionRows.join(', ')}]`
+				: `division: ${blankDivisionRows.length} row(s) have a blank division — pick Pro, Amateur, or Youth for each in the preview before saving: [${blankDivisionRows.join(', ')}]`,
 		);
 	}
 

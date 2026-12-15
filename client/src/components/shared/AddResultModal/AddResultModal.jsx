@@ -5,6 +5,7 @@ import {
 	EVENTS as ALL_EVENTS,
 } from '../../../constants/events.js';
 import Modal from '../Modal/Modal.jsx';
+import DivisionSelect from '../DivisionSelect/DivisionSelect.jsx';
 import './AddResultModal.css';
 
 /**
@@ -43,6 +44,7 @@ export default function AddResultModal({
 	const [selectedTournament, setSelectedTournament] = useState(null);
 	const [selectedCompetitorId, setSelectedCompetitorId] = useState('');
 	const [form, setForm] = useState({});
+	const [division, setDivision] = useState(null);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState('');
 
@@ -149,6 +151,7 @@ export default function AddResultModal({
 		const payload = {
 			competitor_id: competitorIdForSave,
 			tournament_id: selectedTournament.id,
+			division,
 		};
 
 		for (const key of ALL_EVENTS) {
@@ -256,6 +259,29 @@ export default function AddResultModal({
 									/>
 								</div>
 							))}
+							<div className="form-group">
+								<label htmlFor="add-result-division">
+									Division
+									{selectedTournament.amateurs_ranked === 0 && ' *'}
+								</label>
+								<DivisionSelect
+									id="add-result-division"
+									value={division}
+									onChange={setDivision}
+									required={selectedTournament.amateurs_ranked === 0}
+									emptyLabel={
+										selectedTournament.amateurs_ranked === 0
+											? 'Choose…'
+											: 'None'
+									}
+								/>
+								{selectedTournament.amateurs_ranked === 0 && (
+									<small className="add-result-helper">
+										This tournament doesn&apos;t rank amateur scores, so a
+										division is required.
+									</small>
+								)}
+							</div>
 							{selectedTournament.active_events.length === 0 && (
 								<p className="add-result-empty">
 									This tournament has no active events configured.

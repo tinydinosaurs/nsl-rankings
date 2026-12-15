@@ -1,5 +1,6 @@
+import { useEffect } from 'react';
 import PageHeader from '../../components/shared/PageHeader/PageHeader.jsx';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import './HelpPage.css';
 
 /*
@@ -32,6 +33,16 @@ const SECTIONS = [
 ];
 
 export default function HelpPage() {
+	// Scroll to #section when arriving via a link like /admin/help#scoring.
+	// React Router doesn't do this, and the browser's own attempt runs before
+	// the page has rendered.
+	const { hash } = useLocation();
+	useEffect(() => {
+		if (!hash) return;
+		const el = document.getElementById(decodeURIComponent(hash.slice(1)));
+		if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView();
+	}, [hash]);
+
 	return (
 		<div className="help-page">
 			<PageHeader
@@ -254,6 +265,33 @@ export default function HelpPage() {
 							competitor's profile page.
 						</p>
 
+						<h3>Division column (pro / amateur / youth)</h3>
+						<p>
+							Optional: <code>division</code>, <code>div</code>,{' '}
+							<code>class</code>, <code>pro/am</code>. Values <code>Pro</code>,{' '}
+							<code>Am</code>, <code>Amateur</code>, and <code>Youth</code> are
+							recognized (any capitalization). Leave the column out if the
+							tournament had no divisions.
+						</p>
+						<ul>
+							<li>
+								<strong>Unreadable values</strong> (anything else, like{' '}
+								<code>Jr</code>): the preview asks you to pick Pro, Amateur, or
+								Youth for that row before you can save. It might be a youth row,
+								and youth scores never count.
+							</li>
+							<li>
+								<strong>Blank cells</strong> are fine: the row is saved with no
+								division and counts as usual. The exception is when{' '}
+								<strong>Rank amateur scores</strong> is unchecked: then the
+								column is <strong>required</strong> and every row needs a
+								division.
+							</li>
+						</ul>
+						<p>
+							See <a href="#scoring">How rankings are calculated</a>.
+						</p>
+
 						<h3>Event columns</h3>
 						<p>
 							Include a column for each event the tournament held. Only the
@@ -450,6 +488,26 @@ export default function HelpPage() {
 								If an event was held but the competitor scored zero, that zero{' '}
 								<em>does</em> count — they participated and scored nothing, and
 								the average reflects that.
+							</li>
+							<li>
+								<strong>Youth division scores never count</strong> toward
+								rankings. They&apos;re saved and shown, labeled &ldquo;Not
+								counted: youth division&rdquo;.
+							</li>
+							<li>
+								When a tournament director runs different event rules for pro
+								and amateur divisions,{' '}
+								<strong>
+									amateur scores from that tournament are saved but don&apos;t
+									count toward rankings
+								</strong>
+								. Pro scores count as usual. To set this up, uncheck{' '}
+								<strong>Rank amateur scores</strong> on the tournament.
+							</li>
+							<li>
+								Scores that don&apos;t count are labeled &ldquo;Not
+								counted&rdquo; on the tournament and competitor pages, and they
+								don&apos;t pull anyone&apos;s average up or down.
 							</li>
 						</ul>
 					</section>
