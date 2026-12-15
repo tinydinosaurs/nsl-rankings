@@ -16,6 +16,9 @@ import PageHeader from '../../components/shared/PageHeader/PageHeader.jsx';
 import EmptyState from '../../components/shared/EmptyState/EmptyState.jsx';
 import Checkbox from '../../components/shared/Checkbox/Checkbox.jsx';
 import AddCompetitorModal from '../../components/shared/AddCompetitorModal/AddCompetitorModal.jsx';
+import SelectCheckbox from '../../components/shared/SelectCheckbox/SelectCheckbox.jsx';
+import BulkActionBar from '../../components/shared/BulkActionBar/BulkActionBar.jsx';
+import summarizeNames from '../../utils/summarizeNames.js';
 import './CompetitorsListPage.css';
 
 const columnHelper = createColumnHelper();
@@ -47,6 +50,10 @@ export default function CompetitorsListPage() {
 	const [showAddModal, setShowAddModal] = useState(false);
 	const [confirmTarget, setConfirmTarget] = useState(null);
 	const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 20 });
+	// Keyed by competitor id (see getRowId). Cleared whenever the visible set
+	// changes so a hidden row can never be deleted by accident.
+	const [rowSelection, setRowSelection] = useState({});
+	const [confirmBulk, setConfirmBulk] = useState(false);
 	const navigate = useNavigate();
 
 	const loadCompetitors = async () => {
@@ -57,6 +64,7 @@ export default function CompetitorsListPage() {
 				: '/rankings/competitors';
 			const res = await api.get(endpoint);
 			setData(res.data);
+			setRowSelection({});
 			setError('');
 		} catch (_err) {
 			setError('Failed to load competitors');
@@ -85,8 +93,38 @@ export default function CompetitorsListPage() {
 		}
 	};
 
+	const handleBulkDeleteConfirmed = async () => {
+		const ids = Object.keys(rowSelection).map(Number);
+		setConfirmBulk(false);
+		try {
+			await api.post('/rankings/competitors/bulk-delete', { ids });
+			loadCompetitors();
+		} catch (err) {
+			setError(err.response?.data?.error || 'Failed to delete competitors');
+		}
+	};
+
 	const columns = useMemo(
 		() => [
+			columnHelper.display({
+				id: 'select',
+				header: ({ table }) => (
+					<SelectCheckbox
+						label="Select all competitors"
+						checked={table.getIsAllRowsSelected()}
+						indeterminate={table.getIsSomeRowsSelected()}
+						onChange={table.getToggleAllRowsSelectedHandler()}
+					/>
+				),
+				cell: ({ row }) => (
+					<SelectCheckbox
+						label={`Select ${row.original.name}`}
+						checked={row.getIsSelected()}
+						onChange={row.getToggleSelectedHandler()}
+					/>
+				),
+				enableSorting: false,
+			}),
 			columnHelper.accessor('name', {
 				header: 'Name',
 				cell: (info) => (
@@ -146,7 +184,8 @@ export default function CompetitorsListPage() {
 
 	const table = useReactTable({
 		data: useMemo(() => {
-			if (membershipFilter === 'members') return data.filter((c) => c.is_member);
+			if (membershipFilter === 'members')
+				return data.filter((c) => c.is_member);
 			if (membershipFilter === 'non-members')
 				return data.filter((c) => !c.is_member);
 			return data;
@@ -156,15 +195,28 @@ export default function CompetitorsListPage() {
 			sorting,
 			globalFilter: filtering,
 			pagination,
+			rowSelection,
 		},
+		getRowId: (row) => String(row.id),
+		enableRowSelection: true,
+		onRowSelectionChange: setRowSelection,
 		onSortingChange: setSorting,
-		onGlobalFilterChange: setFiltering,
+		onGlobalFilterChange: (value) => {
+			setFiltering(value);
+			setRowSelection({});
+		},
 		onPaginationChange: setPagination,
 		getCoreRowModel: getCoreRowModel(),
 		getSortedRowModel: getSortedRowModel(),
 		getFilteredRowModel: getFilteredRowModel(),
 		getPaginationRowModel: getPaginationRowModel(),
 	});
+
+	const selectedRows = table.getSelectedRowModel().rows.map((r) => r.original);
+	const selectedResultCount = selectedRows.reduce(
+		(sum, c) => sum + (c.tournament_count || 0),
+		0,
+	);
 
 	if (loading) return <div className="page-loading">Loading competitors…</div>;
 
@@ -191,7 +243,10 @@ export default function CompetitorsListPage() {
 						type="text"
 						placeholder="Search competitors..."
 						value={filtering}
-						onChange={(e) => setFiltering(e.target.value)}
+						onChange={(e) => {
+							setFiltering(e.target.value);
+							setRowSelection({});
+						}}
 						className="search-input"
 					/>
 				</div>
@@ -201,7 +256,10 @@ export default function CompetitorsListPage() {
 						Membership:&nbsp;
 						<select
 							value={membershipFilter}
-							onChange={(e) => setMembershipFilter(e.target.value)}
+							onChange={(e) => {
+								setMembershipFilter(e.target.value);
+								setRowSelection({});
+							}}
 						>
 							<option value="all">All</option>
 							<option value="members">Members only</option>
@@ -211,7 +269,10 @@ export default function CompetitorsListPage() {
 					<Checkbox
 						label="Show only placeholder emails"
 						checked={showPlaceholdersOnly}
-						onChange={(e) => setShowPlaceholdersOnly(e.target.checked)}
+						onChange={(e) => {
+							setShowPlaceholdersOnly(e.target.checked);
+							setRowSelection({});
+						}}
 					/>
 				</div>
 			</div>
@@ -228,6 +289,12 @@ export default function CompetitorsListPage() {
 				/>
 			) : (
 				<>
+					<BulkActionBar
+						count={selectedRows.length}
+						noun="competitor"
+						onDelete={() => setConfirmBulk(true)}
+						onClear={() => setRowSelection({})}
+					/>
 					<div className="table-wrapper card">
 						<table className="competitors-table">
 							<thead>
@@ -254,7 +321,14 @@ export default function CompetitorsListPage() {
 								{table.getRowModel().rows.map((row) => (
 									<tr key={row.id}>
 										{row.getVisibleCells().map((cell) => (
-											<td key={cell.id}>
+											<td
+												key={cell.id}
+												className={
+													cell.column.id === 'select'
+														? 'select-cell'
+														: undefined
+												}
+											>
 												{flexRender(
 													cell.column.columnDef.cell,
 													cell.getContext(),
@@ -334,6 +408,14 @@ export default function CompetitorsListPage() {
 				confirmLabel="Delete"
 				onConfirm={handleDeleteConfirmed}
 				onCancel={() => setConfirmTarget(null)}
+			/>
+			<ConfirmDialog
+				isOpen={confirmBulk}
+				title="Delete Competitors"
+				message={`Delete ${selectedRows.length} competitor${selectedRows.length === 1 ? '' : 's'}${selectedResultCount > 0 ? ` and their ${selectedResultCount} tournament result(s)` : ''}? ${summarizeNames(selectedRows.map((c) => c.name))} This cannot be undone.`}
+				confirmLabel={`Delete ${selectedRows.length}`}
+				onConfirm={handleBulkDeleteConfirmed}
+				onCancel={() => setConfirmBulk(false)}
 			/>
 		</div>
 	);

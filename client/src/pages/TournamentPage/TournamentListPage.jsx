@@ -5,6 +5,9 @@ import PageHeader from '../../components/shared/PageHeader/PageHeader.jsx';
 import EmptyState from '../../components/shared/EmptyState/EmptyState.jsx';
 import ConfirmDialog from '../../components/shared/ConfirmDialog/ConfirmDialog.jsx';
 import Badge from '../../components/shared/Badge/Badge.jsx';
+import SelectCheckbox from '../../components/shared/SelectCheckbox/SelectCheckbox.jsx';
+import BulkActionBar from '../../components/shared/BulkActionBar/BulkActionBar.jsx';
+import summarizeNames from '../../utils/summarizeNames.js';
 import { EVENT_LIST as EVENTS } from '../../constants/events.js';
 import './TournamentListPage.css';
 
@@ -25,6 +28,8 @@ export default function TournamentListPage() {
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState('');
 	const [deleteTarget, setDeleteTarget] = useState(null);
+	const [selectedIds, setSelectedIds] = useState(() => new Set());
+	const [confirmBulk, setConfirmBulk] = useState(false);
 	const navigate = useNavigate();
 
 	const load = async () => {
@@ -33,6 +38,7 @@ export default function TournamentListPage() {
 		try {
 			const res = await api.get('/rankings/tournaments');
 			setData(res.data);
+			setSelectedIds(new Set());
 		} catch {
 			setError('Failed to load tournaments');
 		} finally {
@@ -56,6 +62,38 @@ export default function TournamentListPage() {
 		} catch (err) {
 			setError(err.response?.data?.error || 'Failed to delete tournament');
 			setDeleteTarget(null);
+		}
+	};
+
+	const toggleSelected = (id) => {
+		setSelectedIds((prev) => {
+			const next = new Set(prev);
+			if (next.has(id)) next.delete(id);
+			else next.add(id);
+			return next;
+		});
+	};
+
+	const allSelected = data.length > 0 && selectedIds.size === data.length;
+	const toggleAll = () => {
+		setSelectedIds(allSelected ? new Set() : new Set(data.map((t) => t.id)));
+	};
+
+	const selected = data.filter((t) => selectedIds.has(t.id));
+	const selectedResultCount = selected.reduce(
+		(sum, t) => sum + (t.participant_count || 0),
+		0,
+	);
+
+	const handleBulkDelete = async () => {
+		setConfirmBulk(false);
+		try {
+			await api.post('/rankings/tournaments/bulk-delete', {
+				ids: [...selectedIds],
+			});
+			load();
+		} catch (err) {
+			setError(err.response?.data?.error || 'Failed to delete tournaments');
 		}
 	};
 
@@ -85,50 +123,73 @@ export default function TournamentListPage() {
 			{data.length === 0 ? (
 				<EmptyState message="No tournaments yet. Add one to get started." />
 			) : (
-				<div className="card">
-					<div className="table-wrapper">
-						<table className="data-table">
-							<thead>
-								<tr>
-									<th>Name</th>
-									<th>Date</th>
-									<th>Events</th>
-									<th>Results</th>
-									<th></th>
-								</tr>
-							</thead>
-							<tbody>
-								{data.map((tournament) => (
-									<tr key={tournament.id}>
-										<td>
-											<button
-												className="competitor-link"
-												onClick={() =>
-													navigate(`/admin/tournaments/${tournament.id}`)
-												}
-											>
-												{tournament.name}
-											</button>
-										</td>
-										<td>{tournament.date}</td>
-										<td>
-											<EventBadges tournament={tournament} />
-										</td>
-										<td>{tournament.participant_count}</td>
-										<td>
-											<button
-												className="btn btn-sm btn-danger"
-												onClick={() => setDeleteTarget(tournament)}
-											>
-												Delete
-											</button>
-										</td>
+				<>
+					<BulkActionBar
+						count={selected.length}
+						noun="tournament"
+						onDelete={() => setConfirmBulk(true)}
+						onClear={() => setSelectedIds(new Set())}
+					/>
+					<div className="card">
+						<div className="table-wrapper">
+							<table className="data-table">
+								<thead>
+									<tr>
+										<th className="select-cell">
+											<SelectCheckbox
+												label="Select all tournaments"
+												checked={allSelected}
+												indeterminate={selectedIds.size > 0}
+												onChange={toggleAll}
+											/>
+										</th>
+										<th>Name</th>
+										<th>Date</th>
+										<th>Events</th>
+										<th>Results</th>
+										<th></th>
 									</tr>
-								))}
-							</tbody>
-						</table>
+								</thead>
+								<tbody>
+									{data.map((tournament) => (
+										<tr key={tournament.id}>
+											<td className="select-cell">
+												<SelectCheckbox
+													label={`Select ${tournament.name || tournament.date}`}
+													checked={selectedIds.has(tournament.id)}
+													onChange={() => toggleSelected(tournament.id)}
+												/>
+											</td>
+											<td>
+												<button
+													className="competitor-link"
+													onClick={() =>
+														navigate(`/admin/tournaments/${tournament.id}`)
+													}
+												>
+													{tournament.name}
+												</button>
+											</td>
+											<td>{tournament.date}</td>
+											<td>
+												<EventBadges tournament={tournament} />
+											</td>
+											<td>{tournament.participant_count}</td>
+											<td>
+												<button
+													className="btn btn-sm btn-danger"
+													onClick={() => setDeleteTarget(tournament)}
+												>
+													Delete
+												</button>
+											</td>
+										</tr>
+									))}
+								</tbody>
+							</table>
+						</div>
 					</div>
-				</div>
+				</>
 			)}
 
 			<ConfirmDialog
@@ -143,6 +204,15 @@ export default function TournamentListPage() {
 				variant="danger"
 				onConfirm={handleDelete}
 				onCancel={() => setDeleteTarget(null)}
+			/>
+			<ConfirmDialog
+				isOpen={confirmBulk}
+				title="Delete Tournaments"
+				message={`Delete ${selected.length} tournament${selected.length === 1 ? '' : 's'}${selectedResultCount > 0 ? ` and their ${selectedResultCount} result(s)` : ''}? ${summarizeNames(selected.map((t) => t.name || t.date))} This cannot be undone.`}
+				confirmLabel={`Delete ${selected.length}`}
+				variant="danger"
+				onConfirm={handleBulkDelete}
+				onCancel={() => setConfirmBulk(false)}
 			/>
 		</div>
 	);

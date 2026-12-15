@@ -342,11 +342,13 @@ The public leaderboard (`GET /api/rankings/public`) requires **no auth**, sends 
 | POST | `/api/rankings/competitors` | admin | Add a competitor |
 | PUT | `/api/rankings/competitors/:id` | admin | Edit competitor name/email |
 | DELETE | `/api/rankings/competitors/:id` | admin | Delete competitor + all results |
+| POST | `/api/rankings/competitors/bulk-delete` | admin | Delete several competitors + all their results in one transaction. Body `{ ids: number[] }` (max 500). Missing ids are skipped; returns `{ success, deleted }`. |
 | GET | `/api/rankings/tournaments` | authenticated | List tournaments with participant counts |
 | GET | `/api/rankings/tournaments/:id` | authenticated | Tournament detail + participants + event scores |
 | POST | `/api/rankings/tournaments` | admin | Create a tournament |
 | PUT | `/api/rankings/tournaments/:id` | admin | Edit tournament metadata |
 | DELETE | `/api/rankings/tournaments/:id` | admin | Delete tournament + all results |
+| POST | `/api/rankings/tournaments/bulk-delete` | admin | Delete several tournaments + all their results in one transaction. Body `{ ids: number[] }` (max 500). Missing ids are skipped; returns `{ success, deleted }`. |
 | DELETE | `/api/rankings/tournaments/:id/results` | admin | Remove all results from a tournament (keeps the tournament row) |
 | POST | `/api/rankings/results` | admin | Add or upsert a single result |
 | PUT | `/api/rankings/results/:id` | admin | Edit a result |
@@ -383,9 +385,9 @@ The public leaderboard (`GET /api/rankings/public`) requires **no auth**, sends 
 | `/`                        | `RankingsPage`         | None  | Public leaderboard                                    |
 | `/login`                   | `LoginPage`            | None  | Redirect to `/admin` if already authed                |
 | `/admin`                   | `AdminPage`            | Admin | Dashboard: stats, quick actions, recent tournaments, top 5 |
-| `/admin/competitors`       | `CompetitorsListPage`  | Admin | List, search, filter, add, delete competitors         |
+| `/admin/competitors`       | `CompetitorsListPage`  | Admin | List, search, filter, add, delete competitors (single or bulk via row checkboxes) |
 | `/admin/competitors/:id`   | `CompetitorDetailPage` | Admin | Edit name/email, view history, delete results         |
-| `/admin/tournaments`       | `TournamentListPage`   | Admin | List, add, delete tournaments. "Add Tournament" navigates to `/admin/tournaments/new` |
+| `/admin/tournaments`       | `TournamentListPage`   | Admin | List, add, delete tournaments (single or bulk via row checkboxes). "Add Tournament" navigates to `/admin/tournaments/new` |
 | `/admin/tournaments/new`   | `TournamentDraftPage`  | Admin | Create a tournament. Single-page draft — metadata, file picker, and inline preview on one screen. Draft is held in sessionStorage; **nothing is written to the DB until Commit**. With a file: posts to `/api/upload/commit`. Without a file: posts to `/api/rankings/tournaments` (metadata-only "shell" tournament). |
 | `/admin/tournaments/:id`   | `TournamentDetailPage` | Admin | View/edit results, delete tournament. "Upload Results" button navigates to the upload page. |
 | `/admin/tournaments/:id/upload` | `TournamentUploadWrapper` → `TournamentDraftPage` (`mode="update"`) | Admin | Add results to an existing tournament. Wrapper loads the tournament and seeds the draft page's initial metadata; metadata is editable inline and lands in the same transaction as the results via `/api/upload/commit` with `tournament_id` set. When the tournament already has results, the commit-confirm modal exposes a choice between **Update existing results** (upsert) and **Replace all results** (delete + insert in one transaction). No sessionStorage draft layer in update mode. |
