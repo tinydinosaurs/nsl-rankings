@@ -469,6 +469,21 @@ label {
 	border: 1px solid var(--status-success-border);
 	color: var(--status-success-text);
 }
+.alert-info {
+	background: var(--status-info-bg);
+	border: 1px solid var(--status-info-border);
+	color: var(--status-info-text);
+}
+.alert-info a {
+	color: inherit;
+	font-weight: 600;
+}
+
+/* Scores that are stored but don't count toward rankings (e.g. amateur
+   results at a tournament that doesn't rank amateurs). Still readable. */
+.score-not-counted {
+	color: var(--text-tertiary);
+}
 
 .data-table {
 	width: 100%;

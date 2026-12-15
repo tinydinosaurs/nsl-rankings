@@ -3,9 +3,30 @@ const db = require('./database');
 const { EVENTS } = require('../constants/events');
 
 /**
+ * A result counts toward rankings unless:
+ *   - it's a youth result (youth never counts), or
+ *   - it's an amateur result from a tournament that ran different rules for
+ *     pro and amateur (`amateurs_ranked = 0`).
+ * Excluded results are skipped entirely, like a `null` event: they never
+ * pull an average up or down.
+ *
+ * SQL fragment for queries that alias tournament_results as `tr` and
+ * tournaments as `t`. `IS` / `IS NOT` are null-safe, so results with no
+ * division (`NULL`) always count.
+ */
+const COUNTED_RESULT_SQL = `(tr.division IS NOT 'youth' AND NOT (tr.division IS 'amateur' AND t.amateurs_ranked = 0))`;
+
+/** JS twin of COUNTED_RESULT_SQL, for rows already loaded. */
+function isResultCounted(division, amateursRanked) {
+	if (division === 'youth') return false;
+	return !(division === 'amateur' && !amateursRanked);
+}
+
+/**
  * Compute a single event score for one competitor.
  * Returns the average of (earned / total * 100) across all tournaments
- * where that event was present (has_<event> = 1 AND earned is not null).
+ * where that event was present (has_<event> = 1 AND earned is not null)
+ * and the result counts (see COUNTED_RESULT_SQL).
  */
 function computeEventScore(competitorId, event, dbInstance = db) {
 	if (!EVENTS.includes(event)) throw new Error(`Invalid event: ${event}`);
@@ -20,6 +41,7 @@ function computeEventScore(competitorId, event, dbInstance = db) {
     WHERE tr.competitor_id = ?
       AND t.has_${event} = 1
       AND tr.${event}_earned IS NOT NULL
+      AND ${COUNTED_RESULT_SQL}
   `,
 		)
 		.all(competitorId);
@@ -56,9 +78,10 @@ function computeCompetitorScores(competitorId, dbInstance = db) {
  * Non-members are excluded entirely. Admins manage non-members through the
  * competitor list, but they don't appear on any leaderboard.
  *
- * Competitors with zero tournament_results rows are also excluded — no results
- * means no ranking. They still show up in admin views; they just don't get a
- * spot (or a rank-with-zero) on the leaderboard.
+ * Competitors with zero *counted* tournament_results rows are also excluded —
+ * no results means no ranking. That includes someone whose only results are
+ * excluded amateur scores. They still show up in admin views; they just don't
+ * get a spot (or a rank-with-zero) on the leaderboard.
  */
 function computeRankings(dbInstance = db) {
 	const competitors = dbInstance
@@ -66,7 +89,10 @@ function computeRankings(dbInstance = db) {
 			`SELECT id, name FROM competitors
        WHERE is_member = 1
          AND EXISTS (
-           SELECT 1 FROM tournament_results tr WHERE tr.competitor_id = competitors.id
+           SELECT 1 FROM tournament_results tr
+           JOIN tournaments t ON t.id = tr.tournament_id
+           WHERE tr.competitor_id = competitors.id
+             AND ${COUNTED_RESULT_SQL}
          )
        ORDER BY name`,
 		)
@@ -111,7 +137,8 @@ function getCompetitorHistory(competitorId, dbInstance = db) {
       t.total_points_knockdowns, t.total_points_distance,
       t.total_points_speed, t.total_points_woods,
       tr.knockdowns_earned, tr.distance_earned,
-      tr.speed_earned, tr.woods_earned
+      tr.speed_earned, tr.woods_earned,
+      tr.division, t.amateurs_ranked
     FROM tournament_results tr
     JOIN tournaments t ON t.id = tr.tournament_id
     WHERE tr.competitor_id = ?
@@ -134,6 +161,8 @@ function getCompetitorHistory(competitorId, dbInstance = db) {
 			tournament_id: r.tournament_id,
 			tournament_name: r.tournament_name,
 			tournament_date: r.tournament_date,
+			division: r.division,
+			counted: isResultCounted(r.division, r.amateurs_ranked),
 			...eventScores,
 		};
 	});
@@ -143,5 +172,7 @@ module.exports = {
 	computeRankings,
 	computeCompetitorScores,
 	getCompetitorHistory,
+	isResultCounted,
+	COUNTED_RESULT_SQL,
 	EVENTS,
 };

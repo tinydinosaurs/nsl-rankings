@@ -14,7 +14,7 @@ import './EditTournamentModal.css';
  * Props:
  *   isOpen       boolean
  *   onClose      () => void
- *   tournament   { id, name, date, has_*, total_points_* } — required when open
+ *   tournament   { id, name, date, has_*, total_points_*, amateurs_ranked } — required when open
  *   onSaved      (updatedTournament) => void  — called after a successful PUT
  */
 export default function EditTournamentModal({
@@ -26,6 +26,7 @@ export default function EditTournamentModal({
 	const [name, setName] = useState('');
 	const [date, setDate] = useState('');
 	const [eventDraft, setEventDraft] = useState(null);
+	const [amateursRanked, setAmateursRanked] = useState(true);
 	const [error, setError] = useState('');
 	const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -39,6 +40,7 @@ export default function EditTournamentModal({
 		/* eslint-disable react-hooks/set-state-in-effect */
 		setName(tournament.name ?? '');
 		setDate(tournament.date ?? '');
+		setAmateursRanked(tournament.amateurs_ranked !== 0);
 		setEventDraft({
 			knockdowns: {
 				enabled: Boolean(tournament.has_knockdowns),
@@ -92,6 +94,7 @@ export default function EditTournamentModal({
 		const payload = {
 			name: trimmedName || null,
 			date: trimmedDate,
+			amateurs_ranked: amateursRanked ? 1 : 0,
 		};
 		for (const { key } of EVENTS) {
 			payload[`has_${key}`] = eventDraft[key].enabled ? 1 : 0;
@@ -173,6 +176,13 @@ export default function EditTournamentModal({
 						</div>
 					))}
 				</fieldset>
+
+				<Checkbox
+					label="Rank amateur scores"
+					description="Uncheck when pro and amateur competed under different event rules. Amateur results stay saved but won't count toward rankings. Every result must have a division first."
+					checked={amateursRanked}
+					onChange={(e) => setAmateursRanked(e.target.checked)}
+				/>
 
 				<div className="modal-actions">
 					<button

@@ -80,3 +80,15 @@
 	text-align: left;
 	font-variant-numeric: tabular-nums;
 }
+
+.competitor-detail__excluded-banner p {
+	margin: 0;
+}
+.competitor-detail__excluded-banner p + p {
+	margin-top: var(--nsl-space-3xs);
+}
+.competitor-detail__scores-basis {
+	margin: 0 0 var(--nsl-space-xs);
+	font-size: var(--nsl-size-sm);
+	color: var(--text-muted);
+}

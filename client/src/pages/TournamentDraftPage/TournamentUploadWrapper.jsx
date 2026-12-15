@@ -84,6 +84,7 @@ export default function TournamentUploadWrapper() {
 			total_points_speed: tournament.total_points_speed ?? 120,
 			total_points_woods: tournament.total_points_woods ?? 120,
 		},
+		amateurs_ranked: tournament.amateurs_ranked !== 0,
 	};
 
 	return (

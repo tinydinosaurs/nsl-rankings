@@ -259,6 +259,12 @@ This is the core of the application. The rules are:
 - **Total score** = `(knockdowns + distance + speed + woods) / 4` — always divided by 4
 - **Null vs zero**: `null` earned = event not held in that tournament (excluded from average). `0` earned = competitor participated and scored nothing (included in average)
 - **Missing events** do not change a competitor's existing score — they contribute nothing, positive or negative
+- **Division exclusion**: some results are stored and shown (labeled "Not counted") but **excluded entirely** from scoring, like a `null` event: never averaged in, not even as 0.
+  - `division = 'youth'`: **never** counts, at any tournament.
+  - `division = 'amateur'`: excluded when the tournament has `amateurs_ranked = 0` (pro and amateur competed under different event rules).
+  - Pro results and results with no division always count. A member whose only results are excluded doesn't appear on the leaderboard. The rule lives in one place: `COUNTED_RESULT_SQL` / `isResultCounted` in `rankings.js`.
+- **Divisions are per result, not per competitor.** The NSL doesn't recognize divisions; tournament directors do. A competitor can be amateur at one tournament and pro at the next. Never add a division to `competitors`, and never show division on the public leaderboard.
+- **Invariant**: a tournament with `amateurs_ranked = 0` must have a division on every result, or an amateur with a missing division would silently count. Every write path enforces this via `assertDivisionsKnownIfAmateursExcluded` (`server/utils/divisionChecks.js`) inside the write's transaction.
 - Scores are never cached — always recomputed from raw `tournament_results` rows
 
 The implementation lives in `server/db/rankings.js`. Tests for this logic are the highest-value tests in the project.
@@ -281,6 +287,7 @@ The implementation lives in `server/db/rankings.js`. Tests for this logic are th
 - `date` (text, **non-nullable**) — required; a tournament without a date is invalid
 - `has_knockdowns`, `has_distance`, `has_speed`, `has_woods` (boolean) — which events were held
 - `total_points_knockdowns`, `total_points_distance`, `total_points_speed`, `total_points_woods` (real, default 120)
+- `amateurs_ranked` (integer boolean, default 1) — 0 when pro and amateur competed under different event rules, so amateur scores from this tournament don't count toward rankings
 
 **`tournament_results`**
 - `id` (PK)
@@ -289,6 +296,7 @@ The implementation lives in `server/db/rankings.js`. Tests for this logic are th
 - `knockdowns_earned`, `distance_earned`, `speed_earned`, `woods_earned` (real, nullable)
   - `null` = event was not held in this tournament (excluded from average)
   - `0` = event was held, competitor scored nothing (included in average)
+- `division` (text, nullable, `'pro'` | `'amateur'` | `'youth'`) — the competitor's division *at this tournament*. `null` = tournament had no divisions. Youth never counts toward rankings
 
 **`users`**
 - `id`, `username`, `password_hash`, `role` (`owner` | `admin` | `user`), `created_at`
@@ -354,7 +362,7 @@ The public leaderboard (`GET /api/rankings/public`) requires **no auth**, sends 
 | PUT | `/api/rankings/results/:id` | admin | Edit a result |
 | DELETE | `/api/rankings/results/:id` | admin | Delete a result |
 | POST | `/api/upload/preview` | admin | Parse CSV, return preview (no DB write). Response shape: `{ competitors, warnings, errors, membership_changes, missing_event_columns }`. On parser failure returns 422 with `details: { errors, warnings, missing_required_columns }` where `missing_required_columns` is a structured `string[]` (values: `'name'`, `'is_member'`) used by the client banner. |
-| POST | `/api/upload/commit` | admin | Commit previewed results to DB. Accepts optional `replace_mode: boolean` (only valid with `tournament_id`) — when true, every existing result for that tournament is deleted inside the same transaction before the new rows are inserted. Default behavior (omitted or false) is upsert: matching emails overwrite, new emails insert, untouched results stay. |
+| POST | `/api/upload/commit` | admin | Commit previewed results to DB. Accepts optional `amateurs_ranked: boolean` (new tournament defaults to true; existing tournament keeps its stored value when omitted) and a `division` per competitor. Rejected with 400 if the tournament doesn't rank amateurs and any of its results would lack a division. Accepts optional `replace_mode: boolean` (only valid with `tournament_id`) — when true, every existing result for that tournament is deleted inside the same transaction before the new rows are inserted. Default behavior (omitted or false) is upsert: matching emails overwrite, new emails insert, untouched results stay. |
 | GET | `/api/health` | — | Health check |
 
 ---
@@ -375,6 +383,12 @@ The public leaderboard (`GET /api/rankings/public`) requires **no auth**, sends 
 - Values exceeding `total_points` → warning, accept the value, continue
 - Non-numeric values → warning, treat as `0`
 - Do not add `mail` or `contact` as email column aliases — too ambiguous
+- **Division column** (optional): aliases `division`, `div`, `class`, `pro/am`, `pro-am`.Values matched case-insensitively after trimming and dropping a trailing `.`: `pro` → `pro`; `am` / `amateur` → `amateur`; `youth` → `youth` (see `server/constants/divisions.js`). Real sheets use `Pro`, `Am`, `Amateur`, `Youth`; only add aliases when a new variant actually shows up.
+  - Preview takes an `amateurs_ranked` form field (default `true`).
+  - Missing column: every row `division: null`, unless `amateurs_ranked` is false → required-column error (`missing_required_columns` includes `'division'`).
+  - **Unrecognized non-blank value** (e.g. `Jr`): `null` with `division_required: true`, **regardless of `amateurs_ranked`**, because it might be a youth row that must not count. `TournamentDraftPage` blocks commit until the admin picks Pro/Amateur/Youth, and `/api/upload/commit` rejects a row whose `division_raw` is non-blank but `division` is still null.
+  - Blank cell: `null`; `division_required` only when `amateurs_ranked` is false. Otherwise harmless (counts as usual).
+  - Unusable rows carry `division_raw` (original text, `''` when blank) for the UI.
 
 ---
 

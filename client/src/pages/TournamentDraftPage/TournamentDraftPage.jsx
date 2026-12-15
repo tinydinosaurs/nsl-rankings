@@ -6,6 +6,13 @@ import Checkbox from '../../components/shared/Checkbox/Checkbox.jsx';
 import ConfirmDialog from '../../components/shared/ConfirmDialog/ConfirmDialog.jsx';
 import { EVENT_LIST, EVENTS, EVENT_LABELS } from '../../constants/events.js';
 import CommitConfirmModal from './CommitConfirmModal.jsx';
+import DivisionSelect from '../../components/shared/DivisionSelect/DivisionSelect.jsx';
+import Badge from '../../components/shared/Badge/Badge.jsx';
+import {
+	DIVISION_LABELS,
+	isDivisionCounted,
+	notCountedLabel,
+} from '../../constants/divisions.js';
 import {
 	defaultMetadata,
 	isEmptyMetadata,
@@ -20,10 +27,11 @@ const PREVIEW_DEBOUNCE_MS = 300;
 
 // Human-readable labels for the parser's `missing_required_columns` keys.
 // Used by the missing-required-column banner. Keep keys in sync with the
-// `name` / `is_member` fields in `server/db/csvParser.js`.
+// `name` / `is_member` / `division` fields in `server/db/csvParser.js`.
 const REQUIRED_COLUMN_LABELS = {
 	name: 'a name column (e.g. "Name" or "Competitor")',
 	is_member: 'a membership column (e.g. "Member" or "NSL member")',
+	division: 'a division column (e.g. "Division" with "Pro" / "Am")',
 };
 
 /**
@@ -68,16 +76,19 @@ export default function TournamentDraftPage({
 		const existing = loadDraft();
 		return {
 			metadata: existing?.metadata ?? defaultMetadata(),
-			hasResumePrompt:
-				existing !== null && !isEmptyMetadata(existing.metadata),
+			hasResumePrompt: existing !== null && !isEmptyMetadata(existing.metadata),
 			wasRehydrated: existing !== null,
 			rehydratedHadFile: existing?.hadFile === true,
 		};
 	});
 
 	const [metadata, setMetadata] = useState(initialDraft.metadata);
-	const [resumePrompt, setResumePrompt] = useState(initialDraft.hasResumePrompt);
-	const [wasRehydrated, setWasRehydrated] = useState(initialDraft.wasRehydrated);
+	const [resumePrompt, setResumePrompt] = useState(
+		initialDraft.hasResumePrompt,
+	);
+	const [wasRehydrated, setWasRehydrated] = useState(
+		initialDraft.wasRehydrated,
+	);
 	// Tracks whether the prior session had a file attached at the time it was
 	// last persisted. Used to decide whether the "re-attach your file" banner
 	// is relevant on this load.
@@ -93,6 +104,10 @@ export default function TournamentDraftPage({
 	// (currently `name` and/or `is_member`). When populated we render a
 	// warn-and-remediate banner instead of the plain `previewError` alert.
 	const [missingRequiredColumns, setMissingRequiredColumns] = useState([]);
+	// Divisions the admin picked in the preview for rows whose division was
+	// blank or unrecognized. Keyed by email (stable across re-previews).
+	// Cleared whenever the file changes.
+	const [divisionOverrides, setDivisionOverrides] = useState({});
 
 	const [committing, setCommitting] = useState(false);
 	const [commitError, setCommitError] = useState('');
@@ -115,6 +130,10 @@ export default function TournamentDraftPage({
 			formData.append('csv', theFile);
 			formData.append('tournament_name', theMeta.name.trim());
 			formData.append('tournament_date', theMeta.date);
+			formData.append(
+				'amateurs_ranked',
+				String(theMeta.amateurs_ranked !== false),
+			);
 			EVENTS.forEach((k) => {
 				if (theMeta.events[`has_${k}`]) {
 					formData.append(`has_${k}`, 'true');
@@ -205,6 +224,8 @@ export default function TournamentDraftPage({
 			...m,
 			events: { ...m.events, [`has_${key}`]: !m.events[`has_${key}`] },
 		}));
+	const setAmateursRanked = (amateurs_ranked) =>
+		setMetadata((m) => ({ ...m, amateurs_ranked }));
 	const setEventPoints = (key, value) =>
 		setMetadata((m) => ({
 			...m,
@@ -217,12 +238,14 @@ export default function TournamentDraftPage({
 	// ─── file handlers ──────────────────────────────────────
 	const handleFileChange = (e) => {
 		setFile(e.target.files?.[0] || null);
+		setDivisionOverrides({});
 		setPreview(null);
 		setPreviewError('');
 		setMissingRequiredColumns([]);
 	};
 	const handleClearFile = () => {
 		setFile(null);
+		setDivisionOverrides({});
 		setPreview(null);
 		setPreviewError('');
 		setMissingRequiredColumns([]);
@@ -271,10 +294,39 @@ export default function TournamentDraftPage({
 		metadata.name.trim() !== '' &&
 		!!metadata.date &&
 		activeEventKeys.length > 0;
+	// Preview rows with the admin's division picks applied. This is exactly
+	// what gets committed.
+	const amateursRanked = metadata.amateurs_ranked !== false;
+	const resolvedCompetitors = (preview?.competitors ?? []).map((c) =>
+		c.division || !divisionOverrides[c.email]
+			? c
+			: { ...c, division: divisionOverrides[c.email] },
+	);
+	// A row still needs a division when the file's value was unreadable (it
+	// might be youth, which never counts) or, when amateur scores don't count,
+	// when it has none at all. The server enforces both too.
+	const needsDivision = (c) =>
+		!c.division && (c.division_required || !amateursRanked);
+	const unresolvedDivisionCount =
+		resolvedCompetitors.filter(needsDivision).length;
+	const unreadableDivisionCount = resolvedCompetitors.filter(
+		(c) => needsDivision(c) && c.division_raw,
+	).length;
+	const excludedAmateurCount = resolvedCompetitors.filter(
+		(c) => c.division === 'amateur' && !amateursRanked,
+	).length;
+	const excludedYouthCount = resolvedCompetitors.filter(
+		(c) => c.division === 'youth',
+	).length;
+	const setDivisionOverride = (email, division) =>
+		setDivisionOverrides((o) => ({ ...o, [email]: division }));
+
+	const previewReady =
+		!!preview && !previewing && !previewError && unresolvedDivisionCount === 0;
 	const canCommit = isUpdate
-		? metadataValid && !!file && !!preview && !previewing && !previewError
+		? metadataValid && !!file && previewReady
 		: file
-			? metadataValid && !!preview && !previewing && !previewError
+			? metadataValid && previewReady
 			: metadataValid && !previewing;
 
 	// Rename the executor; the user-facing handler decides whether to open
@@ -308,7 +360,8 @@ export default function TournamentDraftPage({
 					tournament_date: metadata.date,
 					activeEvents: activeEventKeys,
 					totalPoints,
-					competitors: preview.competitors,
+					amateurs_ranked: amateursRanked,
+					competitors: resolvedCompetitors,
 					replace_mode: mode === 'replace',
 				});
 				finalTournamentId = data.tournament_id;
@@ -319,7 +372,8 @@ export default function TournamentDraftPage({
 					tournament_date: metadata.date,
 					activeEvents: activeEventKeys,
 					totalPoints,
-					competitors: preview.competitors,
+					amateurs_ranked: amateursRanked,
+					competitors: resolvedCompetitors,
 				});
 				finalTournamentId = data.tournament_id;
 			} else {
@@ -335,6 +389,7 @@ export default function TournamentDraftPage({
 					total_points_distance: metadata.points.total_points_distance,
 					total_points_speed: metadata.points.total_points_speed,
 					total_points_woods: metadata.points.total_points_woods,
+					amateurs_ranked: amateursRanked ? 1 : 0,
 				});
 				finalTournamentId = data.id;
 			}
@@ -362,6 +417,7 @@ export default function TournamentDraftPage({
 	//   - preview contains membership flips
 	//   - preview is missing one or more active-event columns
 	//   - update mode + tournament already has results that will be replaced
+	//   - some amateur results will be saved but not counted
 	const membershipChanges = preview?.membership_changes ?? [];
 	const missingEventColumns = preview?.missing_event_columns ?? [];
 	const willReplaceExistingResults =
@@ -369,7 +425,9 @@ export default function TournamentDraftPage({
 	const commitNeedsConfirm =
 		membershipChanges.length > 0 ||
 		missingEventColumns.length > 0 ||
-		willReplaceExistingResults;
+		willReplaceExistingResults ||
+		excludedAmateurCount > 0 ||
+		excludedYouthCount > 0;
 
 	const handleCommit = () => {
 		if (commitNeedsConfirm) {
@@ -517,6 +575,13 @@ export default function TournamentDraftPage({
 						)}
 					</div>
 				</fieldset>
+
+				<Checkbox
+					label="Rank amateur scores"
+					description="Uncheck when pro and amateur competed under different event rules. Amateur results will be saved but won't count toward rankings, and the results file must include a division column."
+					checked={amateursRanked}
+					onChange={(e) => setAmateursRanked(e.target.checked)}
+				/>
 			</section>
 
 			{/* ─── Region 2: file picker ──────────────────── */}
@@ -612,6 +677,14 @@ export default function TournamentDraftPage({
 								header row and re-upload, or open the CSV format guide for
 								details on accepted column names.
 							</p>
+							{missingRequiredColumns.includes('division') && (
+								<p>
+									A division column is only required because{' '}
+									<strong>Rank amateur scores</strong> is unchecked. If this
+									tournament didn&apos;t run separate amateur rules, check it
+									again.
+								</p>
+							)}
 							<div className="button-row">
 								<label htmlFor="results-file" className="btn btn-secondary">
 									Choose different file
@@ -685,11 +758,32 @@ export default function TournamentDraftPage({
 							</ul>
 						</div>
 					)}{' '}
+					{preview && unresolvedDivisionCount > 0 && (
+						<div
+							className="alert alert-warn"
+							data-testid="unresolved-division-banner"
+						>
+							<strong>
+								{unresolvedDivisionCount} row
+								{unresolvedDivisionCount === 1 ? ' needs' : 's need'} a division
+							</strong>
+							<p>
+								{unreadableDivisionCount > 0 &&
+									"Some divisions in the file aren't Pro, Am, Amateur, or Youth. They could be youth rows, which never count, so they can't be saved as-is. "}
+								{!amateursRanked &&
+									"Amateur scores at this tournament won't count, so every result needs a division. "}
+								Pick Pro, Amateur, or Youth for each highlighted row below, or
+								fix the file and re-upload.
+							</p>
+						</div>
+					)}
 					{preview && (
 						<PreviewSection
-							preview={preview}
+							preview={{ ...preview, competitors: resolvedCompetitors }}
 							activeEvents={activeEventKeys}
 							totalPoints={metadata.points}
+							amateursRanked={amateursRanked}
+							onDivisionChange={setDivisionOverride}
 						/>
 					)}
 				</section>
@@ -758,12 +852,26 @@ export default function TournamentDraftPage({
 				missingEventColumns={missingEventColumns}
 				willReplaceExistingResults={willReplaceExistingResults}
 				existingResultCount={existingResultCount}
+				excludedAmateurCount={excludedAmateurCount}
+				excludedYouthCount={excludedYouthCount}
 			/>
 		</div>
 	);
 }
 
-function PreviewSection({ preview, activeEvents, totalPoints }) {
+function PreviewSection({
+	preview,
+	activeEvents,
+	totalPoints,
+	amateursRanked,
+	onDivisionChange,
+}) {
+	// Show the Division column when the file had one, or when divisions are
+	// required (so the admin can fill them in).
+	const showDivision =
+		!amateursRanked ||
+		preview.competitors.some((c) => c.division || c.division_raw !== undefined);
+
 	return (
 		<div className="ruf-preview">
 			{preview.warnings?.length > 0 && (
@@ -802,28 +910,76 @@ function PreviewSection({ preview, activeEvents, totalPoints }) {
 							<th>Status</th>
 							<th>Name</th>
 							<th>Member</th>
+							{showDivision && <th>Division</th>}
 							{activeEvents.map((e) => (
 								<th key={e}>{EVENT_LABELS[e]}</th>
 							))}
 						</tr>
 					</thead>
 					<tbody>
-						{preview.competitors.map((c, i) => (
-							<tr key={i}>
-								<td>
-									<span
-										className={`badge ${c.is_new ? 'ruf-badge-new' : 'ruf-badge-update'}`}
-									>
-										{c.is_new ? 'New' : 'Update'}
-									</span>
-								</td>
-								<td>{c.name}</td>
-								<td>{c.is_member ? 'Yes' : 'No'}</td>
-								{activeEvents.map((e) => (
-									<td key={e}>{c[`${e}_earned`] ?? '—'}</td>
-								))}
-							</tr>
-						))}
+						{preview.competitors.map((c, i) => {
+							// Unreadable division in the file: let the admin pick one.
+							// Required when amateurs aren't ranked; offered either way.
+							const needsPick = c.division_raw !== undefined;
+							const notCounted = !isDivisionCounted(c.division, amateursRanked);
+							const unresolved =
+								!c.division && (c.division_required || !amateursRanked);
+							return (
+								<tr
+									key={i}
+									className={unresolved ? 'ruf-row-needs-division' : undefined}
+								>
+									<td>
+										<span
+											className={`badge ${c.is_new ? 'ruf-badge-new' : 'ruf-badge-update'}`}
+										>
+											{c.is_new ? 'New' : 'Update'}
+										</span>
+									</td>
+									<td>
+										{c.name}
+										{notCounted && (
+											<>
+												{' '}
+												<Badge
+													text={notCountedLabel(c.division)}
+													variant="neutral"
+												/>
+											</>
+										)}
+									</td>
+									<td>{c.is_member ? 'Yes' : 'No'}</td>
+									{showDivision && (
+										<td>
+											{needsPick ? (
+												<DivisionSelect
+													label={`Division for ${c.name}`}
+													value={c.division}
+													emptyLabel={
+														c.division_raw
+															? `"${c.division_raw}" — choose…`
+															: 'Choose…'
+													}
+													onChange={(d) => onDivisionChange(c.email, d)}
+												/>
+											) : c.division ? (
+												DIVISION_LABELS[c.division]
+											) : (
+												'—'
+											)}
+										</td>
+									)}
+									{activeEvents.map((e) => (
+										<td
+											key={e}
+											className={notCounted ? 'score-not-counted' : undefined}
+										>
+											{c[`${e}_earned`] ?? '—'}
+										</td>
+									))}
+								</tr>
+							);
+						})}
 					</tbody>
 				</table>
 			</div>

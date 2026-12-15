@@ -55,6 +55,7 @@ db.exec(`
     total_points_distance REAL NOT NULL DEFAULT 120,
     total_points_speed REAL NOT NULL DEFAULT 120,
     total_points_woods REAL NOT NULL DEFAULT 120,
+    amateurs_ranked INTEGER NOT NULL DEFAULT 1,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
 
@@ -66,6 +67,7 @@ db.exec(`
     distance_earned REAL,
     speed_earned REAL,
     woods_earned REAL,
+    division TEXT CHECK(division IN ('pro', 'amateur', 'youth')),
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(competitor_id, tournament_id)
   );
@@ -80,6 +82,69 @@ if (!competitorColumns.some((col) => col.name === 'is_member')) {
 	const backfilled = db.prepare('UPDATE competitors SET is_member = 1').run();
 	if (backfilled.changes > 0) {
 		console.log(`Migration: backfilled is_member=1 for ${backfilled.changes} existing competitors`);
+	}
+}
+
+// Idempotent migration: pro/amateur/youth division support.
+// - tournaments.amateurs_ranked: 0 when the tournament director ran different
+//   event rules for pro and amateur, so amateur scores don't count.
+// - tournament_results.division: the competitor's division *at that
+//   tournament* ('pro' | 'amateur' | 'youth' | NULL when the tournament had
+//   none). Youth results never count toward rankings.
+// Defaults (1 / NULL) leave every existing ranking unchanged.
+const tournamentColumns = db.prepare('PRAGMA table_info(tournaments)').all();
+if (!tournamentColumns.some((col) => col.name === 'amateurs_ranked')) {
+	db.exec(
+		'ALTER TABLE tournaments ADD COLUMN amateurs_ranked INTEGER NOT NULL DEFAULT 1',
+	);
+}
+const resultColumns = db.prepare('PRAGMA table_info(tournament_results)').all();
+if (!resultColumns.some((col) => col.name === 'division')) {
+	db.exec(
+		"ALTER TABLE tournament_results ADD COLUMN division TEXT CHECK(division IN ('pro', 'amateur', 'youth'))",
+	);
+}
+
+// One-time rebuild: databases migrated before 'youth' existed have
+// CHECK(division IN ('pro', 'amateur')), and SQLite can't alter a CHECK in
+// place. Recreate tournament_results from its own stored definition with the
+// widened constraint, copying every row. Only runs when the old constraint is
+// present, so it's a no-op everywhere else.
+const OLD_DIVISION_CHECK =
+	/CHECK\s*\(\s*division\s+IN\s*\(\s*'pro'\s*,\s*'amateur'\s*\)\s*\)/i;
+const resultsTableSql = db
+	.prepare(
+		"SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tournament_results'",
+	)
+	.get().sql;
+if (OLD_DIVISION_CHECK.test(resultsTableSql)) {
+	const newTableSql = resultsTableSql
+		.replace(
+			OLD_DIVISION_CHECK,
+			"CHECK(division IN ('pro', 'amateur', 'youth'))",
+		)
+		.replace(
+			/CREATE TABLE\s+(IF NOT EXISTS\s+)?["`]?tournament_results["`]?/i,
+			'CREATE TABLE tournament_results_new',
+		);
+	// foreign_keys can't be toggled inside a transaction.
+	db.pragma('foreign_keys = OFF');
+	try {
+		db.transaction(() => {
+			db.exec(newTableSql);
+			db.exec(
+				'INSERT INTO tournament_results_new SELECT * FROM tournament_results',
+			);
+			db.exec('DROP TABLE tournament_results');
+			db.exec(
+				'ALTER TABLE tournament_results_new RENAME TO tournament_results',
+			);
+		})();
+		console.log(
+			"Migration: widened tournament_results.division CHECK to include 'youth'",
+		);
+	} finally {
+		db.pragma('foreign_keys = ON');
 	}
 }
 

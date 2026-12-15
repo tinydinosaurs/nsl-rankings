@@ -210,3 +210,8 @@
 	flex-wrap: wrap;
 	margin-top: var(--nsl-space-md);
 }
+
+/* Row whose division is still missing while amateur scores don't count. */
+.tournament-draft-page .ruf-row-needs-division td {
+	background: var(--status-warning-bg);
+}

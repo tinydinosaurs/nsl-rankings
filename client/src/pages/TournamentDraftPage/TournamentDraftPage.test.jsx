@@ -83,7 +83,7 @@ describe('TournamentDraftPage', () => {
 		meta.name = 'Half-finished tournament';
 		sessionStorage.setItem(
 			'nsl:draft:tournament',
-			JSON.stringify({ version: 1, updatedAt: 'x', metadata: meta }),
+			JSON.stringify({ version: 2, updatedAt: 'x', metadata: meta }),
 		);
 
 		renderPage();
@@ -105,7 +105,7 @@ describe('TournamentDraftPage', () => {
 		meta.name = 'Discard me';
 		sessionStorage.setItem(
 			'nsl:draft:tournament',
-			JSON.stringify({ version: 1, updatedAt: 'x', metadata: meta }),
+			JSON.stringify({ version: 2, updatedAt: 'x', metadata: meta }),
 		);
 
 		renderPage();
@@ -240,7 +240,7 @@ describe('draftStorage', () => {
 		sessionStorage.setItem(
 			'nsl:draft:tournament',
 			JSON.stringify({
-				version: 1,
+				version: 2,
 				updatedAt: 'x',
 				metadata: defaultMetadata(),
 			}),
@@ -861,5 +861,244 @@ describe('TournamentDraftPage — slice 5 confirmations', () => {
 				expect.any(Object),
 			),
 		);
+	});
+});
+
+describe('TournamentDraftPage — pro/amateur divisions', () => {
+	const stageFile = async () => {
+		const file = new File(['name,division\nAlice,Am'], 't.csv', {
+			type: 'text/csv',
+		});
+		await act(async () => {
+			fireEvent.change(document.getElementById('results-file'), {
+				target: { files: [file] },
+			});
+			vi.advanceTimersByTime(400);
+		});
+	};
+
+	const fillCreateMetadata = () => {
+		fireEvent.change(screen.getByLabelText(/Name/i), {
+			target: { value: 'Split Rules Open' },
+		});
+		fireEvent.change(screen.getByLabelText(/Date/i), {
+			target: { value: '2026-04-12' },
+		});
+	};
+
+	const uncheckRankAmateurs = () =>
+		fireEvent.click(screen.getByLabelText('Rank amateur scores'));
+
+	const competitor = (overrides) => ({
+		name: 'Alice Smith',
+		email: 'alice@example.com',
+		is_new: true,
+		is_member: true,
+		knockdowns_earned: 100,
+		distance_earned: 90,
+		speed_earned: 80,
+		woods_earned: 70,
+		division: null,
+		...overrides,
+	});
+
+	const mockApi = (competitors, extra = {}) =>
+		api.post.mockImplementation((url) => {
+			if (url === '/upload/preview')
+				return Promise.resolve(previewResponse({ competitors, ...extra }));
+			if (url === '/upload/commit')
+				return Promise.resolve({ data: { tournament_id: 9 } });
+			throw new Error(`unexpected url ${url}`);
+		});
+
+	const lastPreviewForm = () => {
+		const calls = api.post.mock.calls.filter(([u]) => u === '/upload/preview');
+		return calls[calls.length - 1][1];
+	};
+
+	it('"Rank amateur scores" is checked by default and sent with the preview', async () => {
+		mockApi([competitor({ division: 'pro' })]);
+		renderPage();
+		fillCreateMetadata();
+
+		expect(screen.getByLabelText('Rank amateur scores')).toBeChecked();
+		await stageFile();
+		await waitFor(() => expect(api.post).toHaveBeenCalled());
+		expect(lastPreviewForm().get('amateurs_ranked')).toBe('true');
+	});
+
+	it('sends amateurs_ranked=false after unchecking', async () => {
+		mockApi([competitor({ division: 'pro' })]);
+		renderPage();
+		fillCreateMetadata();
+		uncheckRankAmateurs();
+		await stageFile();
+		await waitFor(() => expect(api.post).toHaveBeenCalled());
+		expect(lastPreviewForm().get('amateurs_ranked')).toBe('false');
+	});
+
+	it('blocks saving until a missing division is picked, then commits the pick', async () => {
+		mockApi([competitor({ division: null, division_raw: 'Semi' })]);
+		renderPage();
+		fillCreateMetadata();
+		uncheckRankAmateurs();
+		await stageFile();
+
+		await waitFor(() =>
+			expect(
+				screen.getByTestId('unresolved-division-banner'),
+			).toBeInTheDocument(),
+		);
+		const saveButton = screen.getByRole('button', { name: /Confirm & Save/i });
+		expect(saveButton).toBeDisabled();
+
+		fireEvent.change(
+			screen.getByRole('combobox', { name: 'Division for Alice Smith' }),
+			{ target: { value: 'pro' } },
+		);
+
+		expect(
+			screen.queryByTestId('unresolved-division-banner'),
+		).not.toBeInTheDocument();
+		expect(saveButton).toBeEnabled();
+
+		await act(async () => {
+			fireEvent.click(saveButton);
+		});
+
+		await waitFor(() =>
+			expect(api.post).toHaveBeenCalledWith(
+				'/upload/commit',
+				expect.objectContaining({
+					amateurs_ranked: false,
+					competitors: [
+						expect.objectContaining({
+							email: 'alice@example.com',
+							division: 'pro',
+						}),
+					],
+				}),
+			),
+		);
+	});
+
+	it('does not block on a missing division when amateur scores count', async () => {
+		mockApi([competitor({ division: null, division_raw: '' })]);
+		renderPage();
+		fillCreateMetadata();
+		await stageFile();
+
+		await waitFor(() =>
+			expect(screen.getByText(/competitors found/i)).toBeInTheDocument(),
+		);
+		expect(
+			screen.queryByTestId('unresolved-division-banner'),
+		).not.toBeInTheDocument();
+		expect(
+			screen.getByRole('button', { name: /Confirm & Save/i }),
+		).toBeEnabled();
+	});
+
+	it('marks amateur rows "Not counted" and asks for confirmation before saving', async () => {
+		mockApi([
+			competitor({ division: 'amateur' }),
+			competitor({
+				name: 'Pat Pro',
+				email: 'pat@example.com',
+				division: 'pro',
+			}),
+		]);
+		renderPage();
+		fillCreateMetadata();
+		uncheckRankAmateurs();
+		await stageFile();
+
+		await waitFor(() =>
+			expect(
+				screen.getByText('Not counted: amateur rules'),
+			).toBeInTheDocument(),
+		);
+
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: /Confirm & Save/i }));
+		});
+
+		expect(
+			screen.getByRole('heading', { name: /Amateur scores won.t count/i }),
+		).toBeInTheDocument();
+		expect(api.post).not.toHaveBeenCalledWith(
+			'/upload/commit',
+			expect.anything(),
+		);
+	});
+
+	it('blocks an unreadable division even when amateur scores count, and offers Youth', async () => {
+		mockApi([
+			competitor({
+				division: null,
+				division_raw: 'Jr',
+				division_required: true,
+			}),
+		]);
+		renderPage();
+		fillCreateMetadata();
+		await stageFile();
+
+		const banner = await screen.findByTestId('unresolved-division-banner');
+		expect(banner).toHaveTextContent(/could be youth rows/);
+		expect(
+			screen.getByRole('button', { name: /Confirm & Save/i }),
+		).toBeDisabled();
+
+		fireEvent.change(
+			screen.getByRole('combobox', { name: 'Division for Alice Smith' }),
+			{ target: { value: 'youth' } },
+		);
+		expect(screen.getByText('Not counted: youth division')).toBeInTheDocument();
+		expect(
+			screen.getByRole('button', { name: /Confirm & Save/i }),
+		).toBeEnabled();
+	});
+
+	it('labels youth rows "Not counted" and confirms before saving, even when amateurs count', async () => {
+		mockApi([competitor({ division: 'youth' })]);
+		renderPage();
+		fillCreateMetadata();
+		await stageFile();
+
+		await screen.findByText('Not counted: youth division');
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: /Confirm & Save/i }));
+		});
+		expect(
+			screen.getByRole('heading', { name: /Youth scores won.t count/i }),
+		).toBeInTheDocument();
+	});
+
+	it('explains the division requirement when the column is missing', async () => {
+		api.post.mockImplementation((url) => {
+			if (url === '/upload/preview')
+				return Promise.reject({
+					response: {
+						status: 422,
+						data: {
+							details: {
+								errors: ['No division column found'],
+								missing_required_columns: ['division'],
+							},
+						},
+					},
+				});
+			throw new Error(`unexpected url ${url}`);
+		});
+		renderPage();
+		fillCreateMetadata();
+		uncheckRankAmateurs();
+		await stageFile();
+
+		await waitFor(() =>
+			expect(screen.getByTestId('missing-required-banner')).toBeInTheDocument(),
+		);
+		expect(screen.getByText(/only required because/i)).toBeInTheDocument();
 	});
 });

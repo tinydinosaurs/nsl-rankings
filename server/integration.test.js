@@ -83,6 +83,7 @@ describe('NSL Rankings Integration Tests', () => {
         total_points_distance REAL NOT NULL DEFAULT 120,
         total_points_speed REAL NOT NULL DEFAULT 120,
         total_points_woods REAL NOT NULL DEFAULT 120,
+        amateurs_ranked INTEGER NOT NULL DEFAULT 1,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );
 
@@ -94,6 +95,7 @@ describe('NSL Rankings Integration Tests', () => {
         distance_earned REAL,
         speed_earned REAL,
         woods_earned REAL,
+        division TEXT CHECK(division IN ('pro', 'amateur', 'youth')),
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(competitor_id, tournament_id)
       );
@@ -990,6 +992,301 @@ describe('NSL Rankings Integration Tests', () => {
 				`/api/rankings/tournaments/${tournamentResponse.body.id}/results`,
 			);
 			expect(response.status).toBe(401);
+		});
+	});
+
+	describe('Pro/amateur divisions', () => {
+		const divisionCsv = `name,email,member,division,knockdowns
+Pat Pro,pat@example.com,yes,Pro,100
+Amy Am,amy@example.com,yes,Am,120`;
+
+		const auth = (req) => req.set('Authorization', `Bearer ${adminToken}`);
+
+		const preview = (csvText, { amateursRanked } = {}) => {
+			const req = auth(request(app).post('/api/upload/preview'))
+				.attach('csv', Buffer.from(csvText), 'results.csv')
+				.field('has_knockdowns', 'true')
+				.field('total_points_knockdowns', '120');
+			return amateursRanked === undefined
+				? req
+				: req.field('amateurs_ranked', String(amateursRanked));
+		};
+
+		const commit = (body) =>
+			auth(request(app).post('/api/upload/commit')).send({
+				tournament_name: 'Split Rules Open',
+				tournament_date: '2024-06-01',
+				activeEvents: ['knockdowns'],
+				totalPoints: { knockdowns: 120, distance: 120, speed: 120, woods: 120 },
+				...body,
+			});
+
+		// Preview + commit a fresh tournament from divisionCsv.
+		const createTournament = async (amateursRanked) => {
+			const p = await preview(divisionCsv, { amateursRanked });
+			expect(p.status).toBe(200);
+			const c = await commit({
+				amateurs_ranked: amateursRanked,
+				competitors: p.body.competitors,
+			});
+			expect(c.status).toBe(201);
+			return c.body.tournament_id;
+		};
+
+		const rankings = async () =>
+			(await auth(request(app).get('/api/rankings'))).body;
+
+		it('preview returns parsed divisions', async () => {
+			const res = await preview(divisionCsv);
+			expect(res.status).toBe(200);
+			expect(res.body.competitors.map((c) => c.division)).toEqual([
+				'pro',
+				'amateur',
+			]);
+		});
+
+		it('preview rejects a file with no division column when amateurs are not ranked', async () => {
+			const res = await preview(
+				`name,member,knockdowns
+Pat Pro,yes,100`,
+				{ amateursRanked: false },
+			);
+			expect(res.status).toBe(422);
+			expect(res.body.details.missing_required_columns).toEqual(['division']);
+		});
+
+		it('ranks both divisions when amateur scores count', async () => {
+			await createTournament(true);
+			const r = await rankings();
+			expect(r.map((x) => x.name)).toEqual(['Amy Am', 'Pat Pro']);
+		});
+
+		it('drops amateur scores from rankings when the tournament does not rank them', async () => {
+			const id = await createTournament(false);
+
+			const t = db
+				.prepare('SELECT amateurs_ranked FROM tournaments WHERE id = ?')
+				.get(id);
+			expect(t.amateurs_ranked).toBe(0);
+
+			const r = await rankings();
+			expect(r.map((x) => x.name)).toEqual(['Pat Pro']);
+		});
+
+		it('rejects a commit with a missing division when amateurs are not ranked, writing nothing', async () => {
+			const res = await commit({
+				amateurs_ranked: false,
+				competitors: [
+					{
+						name: 'Nobody Knows',
+						email: 'nk@example.com',
+						is_member: true,
+						knockdowns_earned: 50,
+						division: null,
+					},
+				],
+			});
+			expect(res.status).toBe(400);
+			expect(res.body.error).toMatch(/every result needs a division/);
+			expect(db.prepare('SELECT COUNT(*) AS n FROM tournaments').get().n).toBe(
+				0,
+			);
+			expect(db.prepare('SELECT COUNT(*) AS n FROM competitors').get().n).toBe(
+				0,
+			);
+		});
+
+		it('rejects an invalid division value in the commit payload', async () => {
+			const res = await commit({
+				competitors: [
+					{
+						name: 'X',
+						email: 'x@example.com',
+						is_member: true,
+						knockdowns_earned: 1,
+						division: 'semi-pro',
+					},
+				],
+			});
+			expect(res.status).toBe(400);
+		});
+
+		it('history marks excluded results and the tournament detail flags them', async () => {
+			const id = await createTournament(false);
+			const amy = db
+				.prepare("SELECT id FROM competitors WHERE email = 'amy@example.com'")
+				.get();
+
+			const history = await auth(
+				request(app).get(`/api/rankings/competitors/${amy.id}/history`),
+			);
+			expect(history.status).toBe(200);
+			expect(history.body.results[0]).toMatchObject({
+				division: 'amateur',
+				counted: false,
+			});
+			expect(history.body.overallRank).toBeNull();
+
+			const detail = await auth(
+				request(app).get(`/api/rankings/tournaments/${id}`),
+			);
+			const byName = Object.fromEntries(
+				detail.body.participants.map((p) => [p.competitor_name, p]),
+			);
+			expect(byName['Amy Am']).toMatchObject({
+				division: 'amateur',
+				counted: false,
+			});
+			expect(byName['Pat Pro']).toMatchObject({
+				division: 'pro',
+				counted: true,
+			});
+		});
+
+		it('turning off amateur ranking on a tournament whose results lack divisions is rejected', async () => {
+			const p = await preview(cleanCsvData);
+			const c = await commit({ competitors: p.body.competitors });
+			const id = c.body.tournament_id;
+
+			const res = await auth(
+				request(app).put(`/api/rankings/tournaments/${id}`),
+			).send({ amateurs_ranked: false });
+
+			expect(res.status).toBe(400);
+			expect(res.body.error).toMatch(/Missing for/);
+			// Rolled back.
+			expect(
+				db
+					.prepare('SELECT amateurs_ranked FROM tournaments WHERE id = ?')
+					.get(id).amateurs_ranked,
+			).toBe(1);
+		});
+
+		it('turning amateur ranking off and on via the edit endpoint changes rankings', async () => {
+			const id = await createTournament(true);
+
+			await auth(request(app).put(`/api/rankings/tournaments/${id}`)).send({
+				amateurs_ranked: false,
+			});
+			expect((await rankings()).map((x) => x.name)).toEqual(['Pat Pro']);
+
+			await auth(request(app).put(`/api/rankings/tournaments/${id}`)).send({
+				amateurs_ranked: true,
+			});
+			expect((await rankings()).map((x) => x.name)).toEqual([
+				'Amy Am',
+				'Pat Pro',
+			]);
+		});
+
+		it('editing a result can change its division, which changes whether it counts', async () => {
+			const id = await createTournament(false);
+			const amyResult = db
+				.prepare(
+					`SELECT tr.id FROM tournament_results tr
+					 JOIN competitors c ON c.id = tr.competitor_id
+					 WHERE c.email = 'amy@example.com' AND tr.tournament_id = ?`,
+				)
+				.get(id);
+
+			const res = await auth(
+				request(app).put(`/api/rankings/results/${amyResult.id}`),
+			).send({ division: 'pro' });
+			expect(res.status).toBe(200);
+			expect(res.body.division).toBe('pro');
+			expect((await rankings()).map((x) => x.name)).toEqual([
+				'Amy Am',
+				'Pat Pro',
+			]);
+		});
+
+		it('editing a result to have no division is rejected when amateurs are not ranked', async () => {
+			const id = await createTournament(false);
+			const result = db
+				.prepare(
+					'SELECT id, division FROM tournament_results WHERE tournament_id = ? LIMIT 1',
+				)
+				.get(id);
+
+			const res = await auth(
+				request(app).put(`/api/rankings/results/${result.id}`),
+			).send({ division: null });
+
+			expect(res.status).toBe(400);
+			expect(
+				db
+					.prepare('SELECT division FROM tournament_results WHERE id = ?')
+					.get(result.id).division,
+			).toBe(result.division);
+		});
+
+		it('rejects an invalid division on the single-result endpoints', async () => {
+			const id = await createTournament(true);
+			const result = db
+				.prepare(
+					'SELECT id FROM tournament_results WHERE tournament_id = ? LIMIT 1',
+				)
+				.get(id);
+			const res = await auth(
+				request(app).put(`/api/rankings/results/${result.id}`),
+			).send({ division: 'semi-pro' });
+			expect(res.status).toBe(400);
+		});
+
+		it('never ranks youth results, even when amateur scores count', async () => {
+			const p = await preview(
+				`name,email,member,division,knockdowns
+Pat Pro,pat@example.com,yes,Pro,100
+Yuri Youth,yuri@example.com,yes,Youth,120`,
+			);
+			expect(p.body.competitors.map((c) => c.division)).toEqual([
+				'pro',
+				'youth',
+			]);
+			const c = await commit({
+				amateurs_ranked: true,
+				competitors: p.body.competitors,
+			});
+			expect(c.status).toBe(201);
+			expect((await rankings()).map((x) => x.name)).toEqual(['Pat Pro']);
+		});
+
+		it('rejects a commit that leaves an unrecognized division unpicked', async () => {
+			const p = await preview(
+				`name,email,member,division,knockdowns
+Jo Junior,jo@example.com,yes,Jr,100`,
+			);
+			expect(p.body.competitors[0]).toMatchObject({
+				division: null,
+				division_raw: 'Jr',
+				division_required: true,
+			});
+
+			const unpicked = await commit({ competitors: p.body.competitors });
+			expect(unpicked.status).toBe(400);
+			expect(unpicked.body.error).toMatch(/Pick a division for "Jo Junior"/);
+
+			const picked = await commit({
+				competitors: [{ ...p.body.competitors[0], division: 'youth' }],
+			});
+			expect(picked.status).toBe(201);
+			expect(await rankings()).toEqual([]);
+		});
+
+		it('creates a metadata-only tournament with amateurs_ranked off', async () => {
+			const res = await auth(
+				request(app).post('/api/rankings/tournaments'),
+			).send({
+				name: 'Shell',
+				date: '2024-07-01',
+				amateurs_ranked: 0,
+			});
+			expect(res.status).toBe(201);
+			expect(
+				db
+					.prepare('SELECT amateurs_ranked FROM tournaments WHERE id = ?')
+					.get(res.body.id).amateurs_ranked,
+			).toBe(0);
 		});
 	});
 

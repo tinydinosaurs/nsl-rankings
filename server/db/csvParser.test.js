@@ -476,4 +476,129 @@ describe('csvParser', () => {
 			expect(blankWarnings[0]).toContain('2 row(s)');
 		});
 	});
+
+	describe('division column', () => {
+		const ranked = { ...allEvents, amateursRanked: true };
+		const notRanked = { ...allEvents, amateursRanked: false };
+
+		it.each([
+			['Pro', 'pro'],
+			['pro', 'pro'],
+			['PRO', 'pro'],
+			[' Pro ', 'pro'],
+			['Am', 'amateur'],
+			['am.', 'amateur'],
+			['Amateur', 'amateur'],
+			['AMATEUR', 'amateur'],
+			['Youth', 'youth'],
+			['youth', 'youth'],
+		])('reads "%s" as %s', (cell, expected) => {
+			const result = parseCSV(
+				csv('name,division,knockdowns', `Alice,${cell},50`),
+				ranked,
+			);
+			expect(result.errors).toEqual([]);
+			expect(result.competitors[0].division).toBe(expected);
+		});
+
+		it.each(['Division', 'Div', 'Class', 'Pro/Am', 'Pro-Am'])(
+			'recognizes the "%s" header',
+			(header) => {
+				const result = parseCSV(
+					csv(`name,${header},knockdowns`, 'Alice,Pro,50'),
+					ranked,
+				);
+				expect(result.competitors[0].division).toBe('pro');
+			},
+		);
+
+		it('treats amateurs as ranked by default when the setting is omitted', () => {
+			const result = parseCSV(csv('name,knockdowns', 'Alice,50'), allEvents);
+			expect(result.errors).toEqual([]);
+			expect(result.competitors[0].division).toBeNull();
+		});
+
+		describe('when amateur scores count', () => {
+			it('accepts a file with no division column, leaving division null without warning', () => {
+				const result = parseCSV(csv('name,knockdowns', 'Alice,50'), ranked);
+				expect(result.errors).toEqual([]);
+				expect(result.competitors[0].division).toBeNull();
+				expect(result.warnings.some((w) => w.includes('division'))).toBe(false);
+			});
+
+			it('saves blank cells as null (not required) and flags unrecognized text as required', () => {
+				const result = parseCSV(
+					csv(
+						'name,division,knockdowns',
+						'Alice,,50',
+						'Bob,Semi-pro,40',
+						'Cal,Pro,30',
+					),
+					ranked,
+				);
+				expect(result.errors).toEqual([]);
+				expect(
+					result.competitors.map((c) => [
+						c.division,
+						c.division_raw,
+						c.division_required,
+					]),
+				).toEqual([
+					[null, '', false],
+					[null, 'Semi-pro', true],
+					['pro', undefined, undefined],
+				]);
+				const w = result.warnings.filter((x) => x.startsWith('division:'));
+				expect(w).toHaveLength(2);
+				expect(w.find((x) => x.includes('unrecognized'))).toContain(
+					'Bob ("Semi-pro")',
+				);
+				expect(w.find((x) => x.includes('blank'))).toContain(
+					'counted as usual',
+				);
+			});
+		});
+
+		describe('when amateur scores do not count', () => {
+			it('requires the division column', () => {
+				const result = parseCSV(csv('name,knockdowns', 'Alice,50'), notRanked);
+				expect(result.competitors).toEqual([]);
+				expect(result.missing_required_columns).toEqual(['division']);
+				expect(result.errors[0]).toMatch(/No division column/);
+			});
+
+			it('reports division alongside other missing required columns', () => {
+				const result = parseCSV(
+					csvNoMember('name,knockdowns', 'Alice,50'),
+					notRanked,
+				);
+				expect(result.missing_required_columns).toEqual([
+					'is_member',
+					'division',
+				]);
+			});
+
+			it('requires a pick for both blank and unrecognized values', () => {
+				const result = parseCSV(
+					csv('name,division,knockdowns', 'Alice,Am,50', 'Bob,?,40', 'Cal,,30'),
+					notRanked,
+				);
+				expect(result.errors).toEqual([]);
+				expect(
+					result.competitors.map((c) => [c.division, c.division_required]),
+				).toEqual([
+					['amateur', undefined],
+					[null, true],
+					[null, true],
+				]);
+				const w = result.warnings.filter((x) => x.startsWith('division:'));
+				expect(w.find((x) => x.includes('unrecognized'))).toContain(
+					'Bob ("?")',
+				);
+				expect(w.find((x) => x.includes('blank'))).toContain(
+					'pick Pro, Amateur, or Youth',
+				);
+			});
+		});
+	});
 });

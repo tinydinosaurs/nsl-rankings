@@ -6,6 +6,10 @@ const { authenticate, requireAdmin } = require('../middleware/auth');
 const { parseCSV } = require('../db/csvParser');
 const { EVENTS } = require('../constants/events');
 const { isPlaceholderEmail } = require('../utils/competitorUtils');
+const { isValidDivision } = require('../constants/divisions');
+const {
+	assertDivisionsKnownIfAmateursExcluded,
+} = require('../utils/divisionChecks');
 
 const XLSX_EXTENSIONS = ['.xlsx', '.xls', '.ods'];
 
@@ -91,6 +95,11 @@ function createUploadRouter(db) {
 				throw new ValidationError('At least one event must be selected');
 			}
 
+			// Defaults to true (amateur scores count) unless explicitly 'false'.
+			const amateursRanked =
+				req.body.amateurs_ranked !== 'false' &&
+				req.body.amateurs_ranked !== false;
+
 			const {
 				competitors,
 				warnings,
@@ -100,6 +109,7 @@ function createUploadRouter(db) {
 			} = parseCSV(csvText, {
 				activeEvents,
 				totalPoints,
+				amateursRanked,
 			});
 
 			if (errors.length > 0) {
@@ -189,7 +199,12 @@ function createUploadRouter(db) {
 				totalPoints,
 				competitors,
 				replace_mode: replaceModeRaw,
+				amateurs_ranked: amateursRankedRaw,
 			} = req.body;
+			// undefined = not provided (new tournament defaults to true; existing
+			// tournament keeps its stored value).
+			const amateursRankedInput =
+				amateursRankedRaw === undefined ? undefined : !!amateursRankedRaw;
 
 			// Optional: if provided, attach results to this existing tournament instead of creating one
 			const tournamentId =
@@ -237,6 +252,23 @@ function createUploadRouter(db) {
 				if (typeof comp.name !== 'string' || !comp.name.trim()) {
 					throw new ValidationError('Invalid competitor name in payload');
 				}
+				if (!isValidDivision(comp.division ?? null)) {
+					throw new ValidationError(
+						`Invalid division for "${comp.name}" — must be "pro", "amateur", "youth", or null`,
+					);
+				}
+				// The file had a division the parser couldn't read (e.g. "Jr").
+				// It might be youth, which never counts, so the admin must pick
+				// one in the preview rather than letting it count by default.
+				if (
+					comp.division == null &&
+					typeof comp.division_raw === 'string' &&
+					comp.division_raw.trim() !== ''
+				) {
+					throw new ValidationError(
+						`Pick a division for "${comp.name}" — the file says "${comp.division_raw}", which isn't Pro, Amateur, or Youth.`,
+					);
+				}
 				for (const event of EVENTS) {
 					const val = comp[`${event}_earned`];
 					if (val !== null && val !== undefined) {
@@ -280,6 +312,11 @@ function createUploadRouter(db) {
 					const hasEventsUpdate = Array.isArray(activeEvents);
 					const hasTotalsUpdate =
 						totalPoints != null && typeof totalPoints === 'object';
+
+					if (amateursRankedInput !== undefined) {
+						updates.push('amateurs_ranked = ?');
+						params.push(amateursRankedInput ? 1 : 0);
+					}
 
 					if (hasNameUpdate) {
 						updates.push('name = ?');
@@ -364,8 +401,9 @@ function createUploadRouter(db) {
 							`
         INSERT INTO tournaments
           (name, date, has_knockdowns, has_distance, has_speed, has_woods,
-           total_points_knockdowns, total_points_distance, total_points_speed, total_points_woods)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           total_points_knockdowns, total_points_distance, total_points_speed, total_points_woods,
+           amateurs_ranked)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
 						)
 						.run(
@@ -379,6 +417,7 @@ function createUploadRouter(db) {
 							validatedPoints.distance,
 							validatedPoints.speed,
 							validatedPoints.woods,
+							amateursRankedInput === false ? 0 : 1,
 						);
 					finalTournamentId = tResult.lastInsertRowid;
 				}
@@ -450,13 +489,14 @@ function createUploadRouter(db) {
 					db.prepare(
 						`
           INSERT INTO tournament_results
-            (competitor_id, tournament_id, knockdowns_earned, distance_earned, speed_earned, woods_earned)
-          VALUES (?, ?, ?, ?, ?, ?)
+            (competitor_id, tournament_id, knockdowns_earned, distance_earned, speed_earned, woods_earned, division)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(competitor_id, tournament_id) DO UPDATE SET
             knockdowns_earned = excluded.knockdowns_earned,
             distance_earned = excluded.distance_earned,
             speed_earned = excluded.speed_earned,
-            woods_earned = excluded.woods_earned
+            woods_earned = excluded.woods_earned,
+            division = excluded.division
         `,
 					).run(
 						competitorId,
@@ -473,8 +513,16 @@ function createUploadRouter(db) {
 						effectiveActiveEvents.includes('woods')
 							? (comp.woods_earned ?? null)
 							: null,
+						comp.division ?? null,
 					);
 				}
+
+				// Invariant: a tournament that doesn't rank amateurs must know every
+				// result's division, or an amateur with a missing division would
+				// silently count. Checked after the writes so it also covers results
+				// already on the tournament that this upload didn't touch. Throwing
+				// here rolls back the whole transaction.
+				assertDivisionsKnownIfAmateursExcluded(db, finalTournamentId);
 
 				return {
 					tournamentId: finalTournamentId,
